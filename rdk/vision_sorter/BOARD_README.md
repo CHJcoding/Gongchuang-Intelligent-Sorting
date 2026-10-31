@@ -46,7 +46,8 @@ C100 USB相机
 另需一次性安装 `rdk/udev/60-gc-camera.rules`（把 C100 固定成 `/dev/cam0`），见第三节 2.5。
 看抓取点要额外拷 `tools/mjpeg_view.py`（纯标准库，见第三节 3.5）。
 
-标定产物 `hand_eye.json` **不是代码文件**，由 `tools/handeye_chess.py` 生成后
+标定产物 `hand_eye.json` **不是代码文件**，由 `tools/planar_calib.py`（4 锚点法，现场主用）
+或 `tools/handeye_chess.py`（棋盘格 + 夹爪点两次，备选）生成后
 再传到板端（放 `/root/vision_ws/vision_sorter/hand_eye.json` 或 `/root/vision_ws/hand_eye.json` 都会被自动找到）。
 
 内参 `camera_intrinsic.json` 同理：放 `/root/vision_ws/` 或 `vision_sorter/` 都会被自动找到。
@@ -302,7 +303,8 @@ STM32 → RDK 的所有上行包走**同一条串口**，由 `comm.py` 的 `_pum
 | 5 | crc8 | 对字节 0~4，poly 0x07 / init 0x00（与下行同一算法） |
 
 参考实现：`comm.build_pos_frame(x, y)`（本地可离线生成测试帧），
-PC 侧实时查看：`python tools/handeye_chess.py point --corner 10 --port COMx --window 10`（旧 `gantry_monitor.py` 已归档到 `tools/_old_handeye/`）。
+PC 侧实时查看：`python3 tools/gantry_monitor.py --port /dev/ttyACM0 --window 10`
+（或 `python tools/handeye_chess.py point --corner 10 --port COMx --window 10`）。
 
 > **坐标必须是和下行帧同一个坐标系**，否则标定结果会整体平移。
 > 固件没做好之前 `POS_ENABLE` 必须保持 `False`，否则收不到 0x07 会让标定工具超时。
@@ -420,7 +422,15 @@ python tools/eval_intrinsic.py --captures <图目录> --square 24 \
 > **换内参 ≠ 换开关**：内参一变，像素坐标系就变了，**旧的手眼矩阵立刻作废**，必须重标。
 > 这条也适用于本次重标——之前如果已经用旧内参标过手眼，那份矩阵不能再用。
 
-> 旧的手眼脚本（`planar_calib.py` / `collect_anchors.py` / `record_pose.py` / `gantry_monitor.py`）已归档到 `tools/_old_handeye/`（板上是 `/root/vision_ws/_old_handeye/`），只是留作数学/解析逻辑的回归参考，现场不要再用它们标定。
+> **两套手眼方案并存（2026-10-31 恢复 4 锚点方案）**
+>
+> | 方案 | 工具 | 现场需要做什么 | 冗余 |
+> |---|---|---|---|
+> | **4 锚点（主用）** | `tools/collect_anchors.py` + `tools/planar_calib.py` | 采 4 个角点（人把夹爪挪过去 / 32 自己走位，串口读坐标） | 4 点超定，残差能查出哪点采歪 |
+> | 棋盘格 + 夹爪点两次（备选） | `tools/handeye_chess.py` | 只点 2 个指名角点 | 无冗余，必须多采 1 个验算点 |
+>
+> 4 锚点主流程：`collect_anchors.py --auto`（或 `--replay` 离线帧）采 4 点 → `planar_calib.py --anchors-file anchors.json` 解算 → 看残差 → 生效（§8.5）。
+> 下面 §8.3 / §8.4 是**备选方案**的手工流程。
 
 ### 8.2 拍一张标定图
 

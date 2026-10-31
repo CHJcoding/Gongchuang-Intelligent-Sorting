@@ -26,14 +26,12 @@ except ImportError:          # 没装 opencv 时跳过"合成棋盘"相关回归
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PARENT = os.path.dirname(_HERE)
 # 兼容两种布局：仓库里 tools/ + rdk/vision_sorter/；板端 /root/vision_ws/tools + vision_sorter
-# 旧手眼脚本（planar_calib / collect_anchors）已归档到 _old_handeye/，这里仍加进路径，
-# 让它们的历史回归项继续跑（代码退役，但数学/解析逻辑不能悄悄退化）。
+# 手眼脚本（planar_calib / collect_anchors）已从 _old_handeye/ 恢复回 tools/，
+# 与新的 handeye_chess.py 并存；两条路的回归项都要跑（数学/解析逻辑不能悄悄退化）。
 for _p in (os.path.join(_PARENT, "rdk", "vision_sorter"),
            os.path.join(_PARENT, "vision_sorter"),
            "/root/vision_ws/vision_sorter", _HERE,
-           os.path.join(_PARENT, "tools"), "/root/vision_ws/tools",
-           os.path.join(_HERE, "_old_handeye"),
-           "/root/vision_ws/_old_handeye/tools"):
+           os.path.join(_PARENT, "tools"), "/root/vision_ws/tools"):
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
 

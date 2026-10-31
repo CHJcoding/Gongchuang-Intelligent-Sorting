@@ -16,8 +16,12 @@
 │   │                           #   point --corner 16 --verify           # 验算点（不参与解算）
 │   │                           #   solve                                # 四项检查，不过就拒写
 │   │                           #   selftest                             # 7 组离线自测
-│   ├── _old_handeye/           # 旧手眼方案归档（planar_calib / collect_anchors /
-│   │                           #   record_pose / gantry_monitor）：只留作回归参考，别再现场用
+│   ├── collect_anchors.py      # ★ 手眼 4 锚点采集（主用）：串口读 32 坐标 + 停顿判定
+│   │                           #   --auto 自动采 / --manual 回车确认 / --replay 离线重放 / --simulate 自测
+│   ├── planar_calib.py         # ★ 4 锚点解算：--anchors-file anchors.json -> hand_eye.json
+│   ├── record_pose.py          # 逐点手工记位姿（planar_calib 的 --anchor U V X Y 也能顶）
+│   ├── gantry_monitor.py       # 串口实时看 32 坐标（0x07 二进制 / POS 文本都认）
+│   ├── handeye_chess.py        # 手眼备选方案：棋盘格 + 夹爪点两次 + 验算点
 │   ├── hsv_calib.py            # ★ HSV 阈值标定：每种颜色一叠照片 -> 分位数/建议区间/冲突检查
 │   │                           #   --apply 只打印 config 片段；--report x.md 出完整报告
 │   ├── tight_box_demo.py       # ★ 框贴合对比：YOLO 框 vs boundingRect vs minAreaRect
@@ -34,7 +38,7 @@
 ├── 标定产物
 │   ├── camera_intrinsic.json    # 相机内参（入库；2026-10-26 重标：fx=314.9 fy=317.0，
 │   │                           #   no_tangent 模型，重投影 0.257px，valid_radius=0.635）
-│   ├── hand_eye.json            # 手眼矩阵（不入库：每台机器不同，handeye_chess.py 生成）
+│   ├── hand_eye.json            # 手眼矩阵（不入库：每台机器不同，planar_calib.py / handeye_chess.py 生成）
 
 内参标定的完整来回（这次走通的）：
   1) 板子上：python3 tools/board_calib_server.py --square 24
@@ -47,18 +51,27 @@
   4) 传到板子 /root/vision_ws/ ，重启业务节点看启动那行 [camera]
   ⚠ 内参一变，旧 hand_eye.json 立刻作废，必须重标手眼。
 
-手眼标定（新方案，2026-10-31 起；旧的 planar_calib 4 锚点法已归档）
+手眼标定（2026-10-31 起：**4 锚点方案恢复为主用**；handeye_chess 留作备选）
+  A. 主流程（4 锚点，超定有残差，能查出哪一点采歪）
   0) 棋盘格平铺在料盘上（和物料同高），四角都在画面内
-  1) python3 /root/vision_ws/tools/handeye_chess.py snap --image /root/vision_ws/board.jpg --square 24
-     看三行：54 角点 / 去畸变修正量 / 1mm=X.XXXpx + 残差（平均≤0.5px）
-  2) 夹爪移到 #10 角点正上方停稳：
-     python3 /root/vision_ws/tools/handeye_chess.py point --corner 10 --port /dev/ttyACM0
-     python3 /root/vision_ws/tools/handeye_chess.py point --corner 43 --port /dev/ttyACM0
-     python3 /root/vision_ws/tools/handeye_chess.py point --corner 16 --verify --port /dev/ttyACM0
-  3) python3 /root/vision_ws/tools/handeye_chess.py solve     # 尺度/间距/验算/四角方向四项检查
-  4) bash /root/vision_ws/restart_vision.sh                  # 启动日志应显示 [hand_eye] 已标定
-  为什么只用两次点触：2 点严格确定 4 自由度（平移2+旋转1+尺度1），棋盘格已包了像素->毫米；
-  固定方向的偏移会被整体吸收，但点错不会自己暴露 -> 所以必须采那个验算点。
+  1) 采 4 点（避开死区用内缩角点 #10 #16 #37 #43）：
+     python3 /root/vision_ws/tools/collect_anchors.py --auto --port /dev/ttyACM0 \
+             --corners 10 16 37 43 --image /root/vision_ws/board.jpg --out anchors.json
+     --auto 靠串口坐标停顿判定（停稳 1.5s、波动 ≤0.8mm 才收）；夹爪由人挪或让 32 自己走位
+     --manual 回车确认  /  --replay <帧目录> 离线重放  /  --simulate 纯离线自测
+     ⚠ 采点前先 bash /root/vision_ws/stop_all.sh，串口会被业务节点独占
+  2) 解算 + 校验：
+     python3 /root/vision_ws/tools/planar_calib.py --image /root/vision_ws/board.jpg \
+             --anchors-file anchors.json
+  3) bash /root/vision_ws/restart_vision.sh     # 启动日志应显示 [hand_eye] 已标定
+  B. 备选（棋盘格 + 夹爪点两次，只有 2 点、无冗余，必须多采 1 个验算点）
+     handeye_chess.py snap --image board.jpg --square 24
+     handeye_chess.py point --corner 10 --port /dev/ttyACM0
+     handeye_chess.py point --corner 43 --port /dev/ttyACM0
+     handeye_chess.py point --corner 16 --verify --port /dev/ttyACM0
+     handeye_chess.py solve
+  为什么两套都要：4 锚点靠「读 32 坐标」定毫米，32 坐标一旦不准（现场出现过「会变但与实际不符」）
+  就整体崩；备选方案只用 32 坐标做 2 次配对，其余来自棋盘格，可用于交叉复核。
 
 C100相机检测预览
 screen -r det      # 看检测节点（Ctrl+A 然后 D 退出，不停止）
