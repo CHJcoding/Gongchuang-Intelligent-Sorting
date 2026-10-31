@@ -10,14 +10,14 @@
 │   │                           #   --recalib-out 写 camera_intrinsic.json
 │   ├── camera_intrinsic_calib.py  # 旧的单机标定（本地有图时用；棋盘格 空格拍/c 解算）
 │   ├── chessboard_9x6.png       # 棋盘格标定图（A4 打印，100% 不缩放，量一下格子实际边长）
-│   ├── planar_calib.py         # ★ 平面/手眼标定：棋盘格照片 -> 像素↔毫米 2x3 矩阵
-│   │                           #   --self-test 无需相机；--dry-run 只预览不写盘
-│   │                           #   --anchors-file 用采到的锚点自动解旋转+手性
-│   │                           #   --probe 实抓偏差补偿；--no-undistort 做内参 A/B 对比
-│   │                           #   读内参时先自检，折叠的内参直接拒跑
-│   ├── collect_anchors.py      # ★ 采标定锚点：读 STM32 回传坐标；回车记录 / --auto 停顿自动采 / --replay 离线回放
-│   ├── gantry_monitor.py       # ★ 读 STM32 回传的 0x07 坐标帧（--simulate 可离线测）
-│   │                           #   --raw 原始字节转储：不知道 32 发什么格式时先跑这个
+│   ├── handeye_chess.py        # ★ 手眼标定（新方案）：棋盘格 + 夹爪点两次
+│   │                           #   snap  --image board.jpg --square 24   # 像素->料盘(mm)，54 角点
+│   │                           #   point --corner 10 --port /dev/ttyACM0 # 夹爪点 #10/#43（读3s取中位）
+│   │                           #   point --corner 16 --verify           # 验算点（不参与解算）
+│   │                           #   solve                                # 四项检查，不过就拒写
+│   │                           #   selftest                             # 7 组离线自测
+│   ├── _old_handeye/           # 旧手眼方案归档（planar_calib / collect_anchors /
+│   │                           #   record_pose / gantry_monitor）：只留作回归参考，别再现场用
 │   ├── hsv_calib.py            # ★ HSV 阈值标定：每种颜色一叠照片 -> 分位数/建议区间/冲突检查
 │   │                           #   --apply 只打印 config 片段；--report x.md 出完整报告
 │   ├── tight_box_demo.py       # ★ 框贴合对比：YOLO 框 vs boundingRect vs minAreaRect
@@ -27,15 +27,14 @@
 │   │                           #   --selftest 自检；读文件不占相机，挂了不影响分拣
 │   ├── capture_server.py       # ★ 数据集抓帧网页（:8003）：按 8 个类别连拍，原样存 JPEG
 │   │                           #   帧直接来自 /image 不重编码（与部署同域）；每张记 meta.jsonl
-│   ├── test_protocol.py        # ★ 离线单测：协议 + 标定数学 + 去畸变 + 内参质量闸 + 安全闸（254 项）
+│   ├── test_protocol.py        # ★ 离线单测：协议 + 标定数学 + 去畸变 + 内参质量闸 + 安全闸 + 新手眼（262 项）
 │   ├── validate_postprocess.py # 板端解码结果 vs torch 的对照验证
 │   └── test_*.py                # 加载/推理测试脚本
 │
 ├── 标定产物
 │   ├── camera_intrinsic.json    # 相机内参（入库；2026-10-26 重标：fx=314.9 fy=317.0，
 │   │                           #   no_tangent 模型，重投影 0.257px，valid_radius=0.635）
-│   ├── hand_eye.json            # 手眼矩阵（不入库：每台机器不同，planar_calib 生成）
-│   └── anchors.json             # 锚点（不入库：collect_anchors 生成，喂给 --anchors-file）
+│   ├── hand_eye.json            # 手眼矩阵（不入库：每台机器不同，handeye_chess.py 生成）
 
 内参标定的完整来回（这次走通的）：
   1) 板子上：python3 tools/board_calib_server.py --square 24
@@ -47,6 +46,19 @@
             --recalib-flags no_tangent --recalib-out camera_intrinsic.json
   4) 传到板子 /root/vision_ws/ ，重启业务节点看启动那行 [camera]
   ⚠ 内参一变，旧 hand_eye.json 立刻作废，必须重标手眼。
+
+手眼标定（新方案，2026-10-31 起；旧的 planar_calib 4 锚点法已归档）
+  0) 棋盘格平铺在料盘上（和物料同高），四角都在画面内
+  1) python3 /root/vision_ws/tools/handeye_chess.py snap --image /root/vision_ws/board.jpg --square 24
+     看三行：54 角点 / 去畸变修正量 / 1mm=X.XXXpx + 残差（平均≤0.5px）
+  2) 夹爪移到 #10 角点正上方停稳：
+     python3 /root/vision_ws/tools/handeye_chess.py point --corner 10 --port /dev/ttyACM0
+     python3 /root/vision_ws/tools/handeye_chess.py point --corner 43 --port /dev/ttyACM0
+     python3 /root/vision_ws/tools/handeye_chess.py point --corner 16 --verify --port /dev/ttyACM0
+  3) python3 /root/vision_ws/tools/handeye_chess.py solve     # 尺度/间距/验算/四角方向四项检查
+  4) bash /root/vision_ws/restart_vision.sh                  # 启动日志应显示 [hand_eye] 已标定
+  为什么只用两次点触：2 点严格确定 4 自由度（平移2+旋转1+尺度1），棋盘格已包了像素->毫米；
+  固定方向的偏移会被整体吸收，但点错不会自己暴露 -> 所以必须采那个验算点。
 
 C100相机检测预览
 screen -r det      # 看检测节点（Ctrl+A 然后 D 退出，不停止）

@@ -46,7 +46,7 @@ C100 USB相机
 另需一次性安装 `rdk/udev/60-gc-camera.rules`（把 C100 固定成 `/dev/cam0`），见第三节 2.5。
 看抓取点要额外拷 `tools/mjpeg_view.py`（纯标准库，见第三节 3.5）。
 
-标定产物 `hand_eye.json` **不是代码文件**，由 `tools/planar_calib.py` 生成后
+标定产物 `hand_eye.json` **不是代码文件**，由 `tools/handeye_chess.py` 生成后
 再传到板端（放 `/root/vision_ws/vision_sorter/hand_eye.json` 或 `/root/vision_ws/hand_eye.json` 都会被自动找到）。
 
 内参 `camera_intrinsic.json` 同理：放 `/root/vision_ws/` 或 `vision_sorter/` 都会被自动找到。
@@ -302,7 +302,7 @@ STM32 → RDK 的所有上行包走**同一条串口**，由 `comm.py` 的 `_pum
 | 5 | crc8 | 对字节 0~4，poly 0x07 / init 0x00（与下行同一算法） |
 
 参考实现：`comm.build_pos_frame(x, y)`（本地可离线生成测试帧），
-PC 侧实时查看：`python tools/gantry_monitor.py --port COMx --csv trace.csv`。
+PC 侧实时查看：`python tools/handeye_chess.py point --corner 10 --port COMx --window 10`（旧 `gantry_monitor.py` 已归档到 `tools/_old_handeye/`）。
 
 > **坐标必须是和下行帧同一个坐标系**，否则标定结果会整体平移。
 > 固件没做好之前 `POS_ENABLE` 必须保持 `False`，否则收不到 0x07 会让标定工具超时。
@@ -328,7 +328,7 @@ PC 侧实时查看：`python tools/gantry_monitor.py --port COMx --csv trace.csv
 5. ~~**串口 color_id 依赖 `COLOR_RANGES_HSV` 的 dict 插入顺序**~~ → **已修**：编号改由 `COLOR_IDS` 显式固定，增删/重排 HSV 区间不会再让 STM32 侧编号漂移。
 6. **`HAND_EYE_M` 仍是占位值**：`hand_eye.json` 不存在时节点启动会打 `ERROR` 并反复告警，此时坐标是假的。别拿假坐标驱动龙门实动。
 7. **棋盘格不铺平 = 标定白做**：A4 纸翘 2mm，坐标就偏几毫米。必须贴死或用亚克力压平，且**铺在物料所在的那一层高度**上。
-8. **棋盘格的 180° 歧义无法用残差发现**：棋盘对 180° 旋转是对称的，正序/反向两种配对的残差**完全一样**。方向只能靠 `--rot/--mirror` 手动校正，或者给 3 个锚点让它自动解（推荐）。
+8. **棋盘格的 180° 歧义在旧方案里只能靠 `--rot/--mirror` 手动校正**：棋盘对 180° 旋转是对称的，正序/反向配对的残差完全一样。新方案（`handeye_chess.py`）用「夹爪点两个**指名的**角点」定方向，歧义不再存在；但代价是点错了也不会被残差发现——所以必须采那个**验算点**。
 9. **去畸变开关和手眼标定必须同口径**：`hand_eye.json` 记了标定时有没有去畸变，节点启动会比对，不一致直接 `ERROR`。表现为"稳定地偏十几毫米"，现场极难定位。
 10. **`undistortPoints` 只能用在"像素→毫米"之前**：检测框来自带畸变的原图，颜色统计用带畸变 ROI 没关系（判色不看几何），但**坐标计算必须先去畸变**。
 11. **去畸变会让画面边缘"收"进来**：这组内参四角修正 79.6px（旧的可笑内参报的是 202px），等于四周内容整体往中心缩。物料贴在画面最边上时，去畸变前后位置差很多，别拿旧截图对像素。
@@ -395,9 +395,9 @@ PC 侧实时查看：`python tools/gantry_monitor.py --port COMx --csv trace.csv
 迭代，在归一化半径 >1.1 的极角上本来就不收敛（牛顿法解同一模型误差是 0）。
 那里也超出 `valid_radius`，所以只作提示，不会关掉去畸变。
 
-**内参自检（防"折叠模型"）**：节点和 `planar_calib.py` 都会检查
+**内参自检（防"折叠模型"）**：节点启动（`camera_model.py`）会检查
 「画面内径向单调 + 工作区正逆一致 ≤0.5px」，不通过就**拒绝启用**（`camera_model`
-报 `畸变模型不合理`，`planar_calib` 直接抛错）。因为折叠的模型会让
+报 `畸变模型不合理` 并拒绝启用；`handeye_chess.py snap` 也会拒跑）。因为折叠的模型会让
 `undistortPoints` 返回垃圾坐标，用它算毫米/标手眼必然是错的，而且表现是"稳定地偏"。
 
 **重标内参**（换镜头、动过对焦、或者怀疑不准时）：
@@ -420,6 +420,8 @@ python tools/eval_intrinsic.py --captures <图目录> --square 24 \
 > **换内参 ≠ 换开关**：内参一变，像素坐标系就变了，**旧的手眼矩阵立刻作废**，必须重标。
 > 这条也适用于本次重标——之前如果已经用旧内参标过手眼，那份矩阵不能再用。
 
+> 旧的手眼脚本（`planar_calib.py` / `collect_anchors.py` / `record_pose.py` / `gantry_monitor.py`）已归档到 `tools/_old_handeye/`（板上是 `/root/vision_ws/_old_handeye/`），只是留作数学/解析逻辑的回归参考，现场不要再用它们标定。
+
 ### 8.2 拍一张标定图
 
 1. 棋盘格**平铺在物料所在平面**（和物料同高，不是夹爪抬起的高度）
@@ -427,151 +429,115 @@ python tools/eval_intrinsic.py --captures <图目录> --square 24 \
 3. 拍一张，确认棋盘**完整入镜**（不出画面、不过曝）
 4. 存成 `board.jpg`
 
-### 8.3 解算
-
-先 **dry-run** 看检测质量和方向（不写文件，方向没定前别真写）：
+### 8.3 一步得到「像素 → 料盘毫米」
 
 ```bash
-python tools/planar_calib.py --image board.jpg --dry-run
+# 用现成照片（检测节点正占着相机时用这条）
+python3 tools/handeye_chess.py snap --image /root/vision_ws/board.jpg --square 24
+
+# 或者现场现拍（先 bash /root/vision_ws/stop_all.sh 停掉检测，相机是独占的）
+python3 tools/handeye_chess.py snap --device /dev/cam0 --square 24
 ```
 
-确认没问题后正式写盘：
+看三行就够了：
+
+- **检出 54 个角点**（缺了就重拍：棋盘四角都要在画面内、别贴边、别反光）
+- **去畸变修正量**（边缘角点会被拉回几十像素——这就是不做去畸变时的系统误差来源）
+- **`1mm = X.XXX px` + 拟合残差**（平均 ≤0.5px、最大 ≤1.5px 才算合格）
+
+同时落盘 `handeye/board.json`：54 个角点的像素坐标 + 各自对应的料盘毫米坐标
+（`#0` 为原点，x 向右、y 向下，编号 = `row*9 + col`）。
+
+`--square` 只影响尺度自检（格长量准了才能核对龙门单位是不是 mm）；
+棋盘格不是 9×6 就加 `--pattern 列 行`。
+
+### 8.4 夹爪点两次（+ 建议一次验算）
+
+挑两个**离得远**的内角点（建议 `#10` 与 `#43`，相距 161mm）。把夹爪移到该角点
+正上方、贴近桌面停稳，然后：
 
 ```bash
-python tools/planar_calib.py --image board.jpg
+python3 tools/handeye_chess.py point --corner 10 --port /dev/ttyACM0
+python3 tools/handeye_chess.py point --corner 43 --port /dev/ttyACM0
 ```
 
-输出：
+工具会读 3 秒 32 的坐标，要求波动 <0.8mm（还在动就报错让你重来）；
+没有串口时也可以手输 `--gantry X Y`。
 
-- 角点检出数量（应为 9×6=54）
-- **格子像素尺寸自检**（≥15px 才稳；<12px 警告，<6px 直接报错让靠近或换大棋盘）
-- 抽样角点表：`像素(u,v)` / `棋盘(mm)` / `最终坐标(mm)`
-- 重投影残差（达标线：平均 ≤5mm 且 最大 ≤8mm，与是否加 `--rot/--mirror` 无关）
-- `hand_eye.json`（2×3 矩阵 + 元数据）
+**为什么只要两次点触**：2 个点严格确定 4 个自由度（平移 2 + 旋转 1 + 尺度 1）。
+棋盘格已经把「像素 → 毫米」包了，人只需要提供料盘 → 龙门的一次相似变换。
+夹爪不在正上方也没关系——**固定方向的系统性偏移会被整体吸收**，
+只有"每次偏得不一样"才会变成误差（约 σ/2）。
 
-**看抽样表核对方向**：如果「最终坐标」的 X 随棋盘横移反向 → `--mirror x`；
-Y 反向 → `--mirror y`；两轴同时反（180°）→ `--rot 180`。
-
-### 8.4 对齐到龙门坐标系（三选一）
-
-| 方式 | 命令 | 需要什么 | 精度 |
-|---|---|---|---|
-| **3 锚点法**（推荐） | `--anchors-file anchors.json` | STM32 回传坐标 + 夹爪点 3 个角点 | 最好，方向/手性全自动 |
-| **锚点法** | `--anchor U V X Y` | 夹爪点住某个角点，读坐标 | 好，但旋转/镜像靠猜 |
-| **实抓补偿法**（最省事） | `--probe DX DY` | 抓一次，钢尺量偏差 | ±2mm，要迭代 |
-
-#### 3 锚点法（不用猜 `--rot/--mirror`）
-
-棋盘格本身的摆放角度如果和龙门轴不平行，只修平移会留下系统性旋转误差
-（偏 3° → 离锚点 200mm 处就偏 10mm）。给 3 个分散的锚点，
-`planar_calib` 会直接解出 **比例 + 旋转 + 平移 + 手性**：
+代价是 2 点没有冗余，点错了不会自己暴露。所以**再点一个验算点**（不参与解算）：
 
 ```bash
-# ① 采锚点（板子上，串口独占，先跑 stop_all.sh 停掉 sort_vision_node）
-python3 tools/collect_anchors.py --port /dev/ttyACM0 --corners 0 8 53 \
-        --image /root/board.jpg --out /root/vision_ws/anchors.json
-
-# ①' 更省事：停顿自动采（电机停住就自动记，运动中/缓慢漂移的位姿直接丢弃）
-python3 tools/collect_anchors.py --auto --port /dev/ttyACM0 --corners 0 8 53 \
-        --image /root/board.jpg --pose-log /root/vision_ws/poses.jsonl
-
-# ② 解算（自动读锚点文件）
-python3 tools/planar_calib.py --image /root/board.jpg \
-        --anchors-file /root/vision_ws/anchors.json
+python3 tools/handeye_chess.py point --corner 16 --verify --port /dev/ttyACM0
 ```
 
-采的时候把夹爪尖依次降到该角点**正上方并贴住桌面**，每次按回车；
-工具自动读 STM32 的 `0x07` 坐标（多帧取中位数），不用手抄。
+然后解算：
 
-`--auto` 不用按回车：位置在 **0.6mm 内静止 1.5 秒**（20 帧左右）就自动记一个锚点，
-判定参数都能调（现场抖动大就放宽）：
+```bash
+python3 tools/handeye_chess.py solve
+```
 
-| 参数 | 默认 | 说明 |
+`solve` 会打印并检查四项：
+
+| 检查 | 达标 | 不达标说明什么 |
 |---|---|---|
-| `--hold-s` | 1.5 | 静止多久才算一个可用位姿 |
-| `--tol-mm` | 0.6 | 静止判定的位置容差，抖得厉害就放宽到 1.5 |
-| `--min-samples` | 8 | 一个停顿窗口最少几帧 |
-| `--min-move-mm` | 15 | 两次锚点之间至少要挪开多少，防止同一位置被记两次 |
+| 料盘→龙门尺度 | 1.000000 ±2% | `--square` 填错，或 32 的单位不是 mm |
+| 两 anchor 间距 | ≥100mm | 两点太近，角度误差被放大 |
+| 验算点误差 | ≤5mm | 有一次点错角点了，或棋盘格不在抓取平面高度上 |
+| 四角预测坐标 | 人工核对方向/正负号 | 轴方向或原点口径不对 |
 
-`--auto` 模式下命令行还能敲：`u` 撤销上一个锚点（重新采）、`q` 提前结束。
-锚点是**边采边写**的（每采一个就落盘一次），中途崩了不会丢已采的。
+任何一项不过就**拒绝写文件**（确认无误可加 `--force`）。
 
-现场没接电机也能先验证：把坐标记录录成 CSV（每行 `t,x,y`）或 `--pose-log` 的 JSONL，
-用 `--replay poses.csv` 离线回放，看停顿检测挑出哪些位姿：
+产物 `/root/vision_ws/hand_eye.json`，字段与旧版兼容
+（`matrix` 2×3 / `undistorted` / `mean_residual` / `max_residual` / `n_points`），
+另外多了 `verified` / `verify_error_mm` / `scale_board_to_gantry` / `anchors` 便于追责。
 
-```bash
-python3 tools/collect_anchors.py --replay poses.csv --corners 0 8 53 --tol-mm 1.5
-```
+### 8.5 生效
 
-角点序号看 `planar_calib` 打印的抽样表。**要选分散的点**（如 0 / 8 / 53）：
-三点共线解不出旋转，工具会警告。
-
-输出里会明确告诉你解出了什么：
-
-```
-[对齐] 3 个锚点 -> 比例 1.0000 | 不镜像(纯旋转+平移) | 锚点残差 平均0.00mm 最大0.00mm
-```
-
-- 比例应 ≈ 1.0，偏离 >3% → `--square` 填错或锚点配错
-- 「镜像/不镜像」是自动判定的，**不用再手动 `--mirror`**
-
-`--probe` 直接改矩阵第 3 列（平移项），不动比例和方向，通常 2 次迭代收敛到 ±2mm：
+`hand_eye.json` 已经写在节点会去找的路径上，重启业务节点即可：
 
 ```bash
-python tools/planar_calib.py --probe 12 -8    # 抓出来 X 偏 +12、Y 偏 -8
-```
-
-### 8.5 上板
-
-```bash
-scp hand_eye.json root@10.161.15.50:/root/vision_ws/vision_sorter/
+bash /root/vision_ws/restart_vision.sh
 ```
 
 节点启动时会打印：
 
 ```
-[hand_eye] 已标定 | 来源=/root/vision_ws/vision_sorter/hand_eye.json | 残差 平均1.20mm 最大2.40mm | 点数=54
+[hand_eye] 已标定 | 来源=/root/vision_ws/hand_eye.json | 残差 平均0.31mm 最大0.31mm | 点数=3
 ```
 
 没标定则是 `ERROR` 告警 + 每次下发前 `WARN`，防止拿假坐标动龙门。
 
-### 8.6 让 STM32 回传坐标（方案 B，RDK 侧已完成）
+### 8.6 STM32 坐标回传（已实测，2026-10-28）
 
-RDK 侧**全部已实现并测过**，只等固件发 `0x07` 帧：
+固件实际发的是 **ASCII 文本帧**，不是协议文档里的 6 字节二进制：
 
-| 环节 | 状态 |
-|---|---|
-| `comm.py` 解析 6 字节坐标帧、与 `0x06` 混流 | ✅ 已完成（`_pump` 统一解析泵） |
-| 节点消费坐标 + 发布 `/gantry/pos`（JSON） | ✅ 已完成（`POS_ENABLE=True` 时） |
-| `tools/gantry_monitor.py` 实时看坐标 / 存 CSV | ✅ 已完成 |
-| `tools/collect_anchors.py` 采锚点（回车 / `--auto` 停顿自动采，多帧中位数） | ✅ 已完成 |
-| STM32 固件发 `0x07` | ⬜ 等固件（协议见 `rdk/协议说明_串口帧.md`） |
-
-固件好了之后只需要改两个开关：
-
-```python
-POS_ENABLE = True          # config.py：解析并发布坐标
-GRAB_DONE_MODE = "byte"    # config.py：用 0x06 做完成判定，不再靠定时器猜
+```text
+POS A:655279 B:3 X:-199.98 Y:-199.97 Adeg:-3599.56 Bdeg:-0.02 valid:3
 ```
 
-验证：
+- 约 **8 Hz**；`valid:0` = 未归零/不可信，解析器直接丢弃
+- 抓取完成回 **`OK` 文本**（也兼容 `0x06` 字节），两种都认
+- RDK 侧已完成：`comm.py` 统一解析泵、`/gantry/pos` 话题、`POS_ENABLE=True`、
+  串口设备名自适配（`/dev/ttyACM0` 漂移也能找到）
+
+自查串口通不通（不用起整条链路）：
 
 ```bash
-python3 tools/gantry_monitor.py --port /dev/ttyACM0     # 板上，实时打印坐标
-python tools/gantry_monitor.py --port COM7              # PC 上
+python3 tools/handeye_chess.py point --corner 10 --port /dev/ttyACM0
+# 会打印「收到 N 帧，中位 (x, y)，波动 0.xx mm」，收不到帧就是没回传
 ```
-
-> 固件没做之前保持 `POS_ENABLE=False`（默认就是 False）。解析器始终兼容，
-> 收到 `0x07` 也会存进 `latest_position`，只是不发布、不消费。
 
 ### 8.7 自检（不需要相机 / 不需要板子 / 不需要 STM32）
 
 ```bash
-python tools/planar_calib.py --self-test          # 合成棋盘：检测→求解→对齐→3锚点→JSON
-python tools/test_protocol.py                     # 协议 + 标定 + 内参质量闸 + 安全闸 + 抓取点精修 + 停顿取位姿 + 串口自适配/文本 OK，211 项
-python tools/gantry_monitor.py --simulate         # 坐标帧解析器抗噪
-python tools/collect_anchors.py --simulate        # 锚点采集流程（含坏 CRC/半包 + 停顿检测）
-python tools/hsv_calib.py --data 标定图片          # HSV 阈值标定（见第九节）
+python3 tools/handeye_chess.py selftest   # 7 组：相似变换/两点解算/尺度异常/点错/镜像/compose
+python3 tools/test_protocol.py            # 协议 + 标定 + 内参闸 + 安全闸 + 精修 + 新手眼，262 项
+python3 tools/hsv_calib.py --data 标定图片 # HSV 阈值标定（见第九节）
 ```
 
 ## 九、颜色阈值标定：别手调，用照片算
@@ -725,7 +691,7 @@ ros2 run ... 或  python3 sort_vision_node.py --ros-args -p grasp_point_mode:=bb
 
 ## 十一、还没闭环的事
 
-- [ ] 手眼标定（棋盘格铺平 → `planar_calib.py` → 3 锚点或 `--probe`，验收平均 ≤5mm、最大 ≤8mm）
+- [ ] 手眼标定（棋盘格铺平 → `handeye_chess.py snap` → 夹爪点 #10/#43 + 验算点 → `solve`，验收验算误差 ≤5mm）
 - [ ] **确认 STM32 固件已按 10 字节（无 z）解析**，CRC 在索引 8、帧尾在索引 9
 - [ ] 若采用方案 B：STM32 固件增加 `0x07` 坐标回传帧，然后 `POS_ENABLE=True` + `GRAB_DONE_MODE="byte"`
 - [ ] 实机确认去畸变后落点精度（中心 vs 边缘各抓一次，对比偏差）

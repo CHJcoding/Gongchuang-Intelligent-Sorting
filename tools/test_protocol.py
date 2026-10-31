@@ -26,10 +26,14 @@ except ImportError:          # 没装 opencv 时跳过"合成棋盘"相关回归
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PARENT = os.path.dirname(_HERE)
 # 兼容两种布局：仓库里 tools/ + rdk/vision_sorter/；板端 /root/vision_ws/tools + vision_sorter
+# 旧手眼脚本（planar_calib / collect_anchors）已归档到 _old_handeye/，这里仍加进路径，
+# 让它们的历史回归项继续跑（代码退役，但数学/解析逻辑不能悄悄退化）。
 for _p in (os.path.join(_PARENT, "rdk", "vision_sorter"),
            os.path.join(_PARENT, "vision_sorter"),
            "/root/vision_ws/vision_sorter", _HERE,
-           os.path.join(_PARENT, "tools"), "/root/vision_ws/tools"):
+           os.path.join(_PARENT, "tools"), "/root/vision_ws/tools",
+           os.path.join(_HERE, "_old_handeye"),
+           "/root/vision_ws/_old_handeye/tools"):
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -40,6 +44,7 @@ import camera_model          # noqa: E402
 import planar_calib          # noqa: E402
 import safety                # noqa: E402
 import collect_anchors       # noqa: E402
+import handeye_chess         # noqa: E402
 
 PASS, FAIL = [], []
 
@@ -1288,6 +1293,84 @@ def test_material_shape_table():
           {20 + cid for cid in C.COLOR_IDS.values()} <= used)
 
 
+def test_handeye_chess():
+    """新方案：棋盘格（已知格长）+ 夹爪点两次 -> 像素到龙门毫米。"""
+    hc = handeye_chess
+
+    # 1) 角点索引与毫米坐标映射（9 列 6 行，index = row*9 + col）
+    bmm = hc.board_mm((9, 6), 24.0)
+    check("板坐标 54 点", len(bmm) == 54, str(len(bmm)))
+    check("#0 是原点", tuple(bmm[0]) == (0.0, 0.0), str(bmm[0]))
+    check("#10 = (24,24)mm", tuple(bmm[10]) == (24.0, 24.0), str(bmm[10]))
+    check("#43 = (168,96)mm", tuple(bmm[43]) == (168.0, 96.0), str(bmm[43]))
+    check("#53 = (192,120)mm", tuple(bmm[53]) == (192.0, 120.0), str(bmm[53]))
+    check("corner_rc(43) = 行4 列7", hc.corner_rc(43) == (4, 7),
+          str(hc.corner_rc(43)))
+
+    # 2) 相似变换：尺度/旋转/平移能被精确还原
+    src = np.array([[0.0, 0.0], [100.0, 0.0], [0.0, 50.0]])
+    th = np.radians(23.0)
+    R = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+    dst = 1.7 * (src @ R.T) + np.array([12.0, -34.0])
+    M, info = hc.fit_similarity(src, dst)
+    check("fit_similarity 还原尺度 1.7", abs(info["scale"] - 1.7) < 1e-12,
+          "%.12f" % info["scale"])
+    check("fit_similarity 还原旋转 23°", abs(info["rot_deg"] - 23.0) < 1e-9,
+          "%.9f" % info["rot_deg"])
+    check("fit_similarity 三点残差为 0", info["max"] < 1e-9, "%.2e" % info["max"])
+
+    # 3) compose 与逐个 apply 等价
+    M1 = np.array([[0.5, 0.1, 3.0], [-0.1, 0.5, -2.0]])
+    M2 = np.array([[1.2, -0.3, 7.0], [0.3, 1.2, 1.0]])
+    p = np.array([[11.0, 22.0], [-5.0, 8.0]])
+    check("compose == 先 apply 再 apply",
+          np.allclose(hc.apply_M(hc.compose(M1, M2), p),
+                      hc.apply_M(M1, hc.apply_M(M2, p)), atol=1e-12))
+
+    # 4) 两点解算：全场误差 ~ 0（数学上 4 自由度严格确定）
+    bmm, gantry, px = hc._synth()
+    M_pb, _ = hc.fit_similarity(px, bmm)
+    M_gb, _ = hc.fit_similarity(bmm[[10, 43]], gantry[[10, 43]])
+    err = np.max(np.linalg.norm(hc.apply_M(hc.compose(M_gb, M_pb), px) - gantry,
+                                axis=1))
+    check("两点解算全场最大误差 < 1e-6mm", err < 1e-6, "%.2e" % err)
+
+    # 5) square_mm 填错 4% -> 尺度自检能抓到（scale = 24/25）
+    _b, g_t, px_t = hc._synth(square=24.0)
+    bmm_wrong = hc.board_mm((9, 6), 25.0)
+    M_pb_w, _ = hc.fit_similarity(px_t, bmm_wrong)
+    M_gb_w, info_w = hc.fit_similarity(bmm_wrong[[10, 43]], g_t[[10, 43]])
+    check("square 填大 4% -> scale=0.96 被检出",
+          abs(info_w["scale"] - 24.0 / 25.0) < 1e-9, "%.9f" % info_w["scale"])
+
+    # 6) 点错一次（第二次点触偏 6mm）-> 验算点暴露，误差 >3mm
+    bmm, gantry, px = hc._synth()
+    M_pb, _ = hc.fit_similarity(px, bmm)
+    bad = gantry.copy()
+    bad[43, 1] += 6.0
+    M_gb_b, _ = hc.fit_similarity(bmm[[10, 43]], bad[[10, 43]])
+    pred = hc.apply_M(hc.compose(M_gb_b, M_pb), np.array([px[16]]))[0]
+    verr = float(np.linalg.norm(pred - gantry[16]))
+    check("点错 6mm -> 验算误差 > 3mm", verr > 3.0, "%.2fmm" % verr)
+
+    # 7) 镜像（真值带反射）-> 4 自由度拟合必然放过 anchor，但验算点会崩
+    bmm, gantry, px = hc._synth()
+    M_pb, _ = hc.fit_similarity(px, bmm)
+    mirror = gantry.copy()
+    mirror[:, 1] = -mirror[:, 1]          # 沿 x 轴镜像
+    M_gb_m, info_m = hc.fit_similarity(bmm[[10, 43]], mirror[[10, 43]])
+    check("镜像时 anchor 仍然贴着（2 点无冗余，残差=0）", info_m["max"] < 1e-9,
+          "%.2e" % info_m["max"])
+    pred = hc.apply_M(hc.compose(M_gb_m, M_pb), np.array([px[16]]))[0]
+    verr_m = float(np.linalg.norm(pred - mirror[16]))
+    check("镜像时验算点误差偏大（可被拒写）", verr_m > 20.0, "%.1fmm" % verr_m)
+
+    # 8) 两个 anchor 的间距自检（#10 与 #43 = 6 格对角）
+    sep = float(np.linalg.norm(bmm[10] - bmm[43]))
+    check("#10 与 #43 相距 161mm（>100mm 门槛）", abs(sep - 160.9969) < 0.01,
+          "%.3fmm" % sep)
+
+
 def main():
     print("=" * 70)
     print("离线单测：协议 + 标定链路")
@@ -1297,7 +1380,7 @@ def main():
                test_camera_model, test_intrinsic_quality,
                test_safety, test_hsv_calib, test_grasp_refine,
                test_hold_detector, test_pos_text, test_serial_port,
-               test_material_shape_table):
+               test_material_shape_table, test_handeye_chess):
         print("\n--- %s ---" % fn.__name__)
         try:
             fn()
