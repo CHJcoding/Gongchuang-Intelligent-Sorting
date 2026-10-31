@@ -40,7 +40,10 @@ SHAPE_NAMES_CN = {
     "triangular_prism": "三棱柱",
     "cone": "圆锥",
     "cylinder": "圆柱",
-    "hemisphere": "半球",
+    # 半球与球合并为一类（2026-10-31 用户确认）：模型类名仍是 hemisphere，
+    # 但对外/对 32 一律叫"球"，形状号 2（见 SHAPE_IDS）。半球底面朝上的样本
+    # 直接当"球"训练，不再单列一类。
+    "hemisphere": "球",
     "cube": "实心正方体",
 }
 
