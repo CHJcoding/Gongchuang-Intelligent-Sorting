@@ -16,6 +16,8 @@
 │   │                           #   point --corner 16 --verify           # 验算点（不参与解算）
 │   │                           #   solve                                # 四项检查，不过就拒写
 │   │                           #   selftest                             # 7 组离线自测
+│   ├── snap_image.py           # ★ 抓帧存文件（从 /image 话题，不抢相机，字节=推理输入）
+│   │                           #   --out board.jpg --check（顺手验棋盘格 9x6 与 #10/#16/#37/#43）
 │   ├── collect_anchors.py      # ★ 手眼 4 锚点采集（主用）：串口读 32 坐标 + 停顿判定
 │   │                           #   --auto 自动采 / --manual 回车确认 / --replay 离线重放 / --simulate 自测
 │   ├── planar_calib.py         # ★ 4 锚点解算：--anchors-file anchors.json -> hand_eye.json
