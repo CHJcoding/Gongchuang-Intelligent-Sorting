@@ -37,3 +37,23 @@ capture_round1_*/
 _scan/
 _diag/
 _scan_*/
+
+# ---- 整理后的中间产物（见 process/README.md）----
+# 探针脚本入库留档，截图/证据图不入库
+process/scan/
+tmp/
+
+# ---- 数据集目录（体积大，不入库）----
+ds_*/
+new_data*/
+lk_raw/
+20261031_1126/
+dataset/
+yolo/
+工训分拣/
+新建文件夹/
+photo/*.pt
+dist/*.tar.gz
+*说明书*.pdf
+best.pt
+best.onnx

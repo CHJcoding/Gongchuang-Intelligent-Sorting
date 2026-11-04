@@ -277,7 +277,8 @@ GRAB_DONE_MODE     = "byte"
 
 改完立刻有两条 assert 帮你兜底（`config.py` 内）：
 `SHAPE_IDS` 不许指向表外、`SHAPE_IDS_MISSING` 必须与"表里有但模型没有"完全一致。
-再跑 `python3 tools/test_protocol.py`，`test_material_shape_table` 会逐字核对十行口径。
+再跑 `python3 test/test_protocol.py`（板端是 `/root/vision_ws/tools/test_protocol.py`），
+`test_material_shape_table` 会逐字核对十行口径。
 
 模型文件侧还要同步：重新导出 `.bin`（`YOLO_IMGSZ` 必须等于导出尺寸）、更新
 `/root/vision_ws/yolov5_best_config.json` 的类别名、必要时重定 `YOLO_CONF_THRES`。
@@ -546,7 +547,8 @@ python3 tools/handeye_chess.py point --corner 10 --port /dev/ttyACM0
 
 ```bash
 python3 tools/handeye_chess.py selftest   # 7 组：相似变换/两点解算/尺度异常/点错/镜像/compose
-python3 tools/test_protocol.py            # 协议 + 标定 + 内参闸 + 安全闸 + 精修 + 新手眼，262 项
+python3 tools/test_protocol.py            # 板端路径；本地是 test/test_protocol.py
+                                          # 协议 + 标定 + 内参闸 + 安全闸 + 精修 + 新手眼，262 项
 python3 tools/hsv_calib.py --data 标定图片 # HSV 阈值标定（见第九节）
 ```
 

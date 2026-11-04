@@ -33,9 +33,31 @@
 │   │                           #   --selftest 自检；读文件不占相机，挂了不影响分拣
 │   ├── capture_server.py       # ★ 数据集抓帧网页（:8003）：按 8 个类别连拍，原样存 JPEG
 │   │                           #   帧直接来自 /image 不重编码（与部署同域）；每张记 meta.jsonl
-│   ├── test_protocol.py        # ★ 离线单测：协议 + 标定数学 + 去畸变 + 内参质量闸 + 安全闸 + 新手眼（262 项）
-│   ├── validate_postprocess.py # 板端解码结果 vs torch 的对照验证
-│   └── test_*.py                # 加载/推理测试脚本
+│   ├── train_1032.py           # 数据集微调训练（Windows 下必须带 __main__ 守卫）
+│   └── export_bpu_onnx.py      # 重新导出 BPU 版 ONNX（6 输出，cls 在前、NHWC）
+│
+├── test/                    # 离线测试与评估（跑完给结论，不改现场）
+│   ├── test_protocol.py         # ★ 离线单测总集：协议 + 标定数学 + 去畸变 + 内参闸 + 安全闸 + 精修（262 项）
+│   ├── test_offline.py          # 推理链路离线验证（真实物料图跑一次检测）
+│   ├── test_pick_gate.py        # 工作空间限位 + 稳定性选点自检
+│   ├── test_err_ack.py          # 32 越界保护 ERR 解析自检
+│   ├── test_color_disable.py    # 只认红/绿之后其它颜色一律判失败
+│   ├── test_serial_watchdog.py  # 串口看门狗自检（pty 模拟，不碰真板）
+│   ├── test_load.py / test_load_v5.py   # 权重能否被 ultralytics 加载
+│   ├── validate_decode.py       # Python 解码 vs 标注真值比对
+│   ├── validate_postprocess.py  # NHWC 后处理离线验证（vs torch）
+│   ├── verify_frame_bytes.py    # 逐字节核对真正发出去的 10 字节
+│   ├── smoke_yolov8.py          # 板端冒烟：抓帧→推理→解码→颜色自检→存图
+│   ├── eval_1032.py / class_accuracy.py   # 逐类识别正确率
+│   ├── box_stats.py             # 标注框几何分布是否符合物理预期
+│   ├── qa_boxes.py              # 模型框 vs HSV 前景框交叉校验（IoU）
+│   ├── burst_stability.py       # 连拍框稳定性（稳=真目标，乱抖=误检）
+│   └── fp_check.py              # 空盘背景误检体检
+│
+├── process/                  # 排查过程与一次性中间产物（不入库，可随时删）
+│   ├── probes/                  # 查「输出与输入无关」时的一组探针（输入布局/输出形状/分数/DFL…）
+│   ├── diag_tools/              # 板端一次性排查脚本（通道/掩膜/HSV 统计等 12 个）
+│   └── scan/                    # 现场截图与标注对比图（board_marked、tight_box、labeled…）
 │
 ├── 标定产物
 │   ├── camera_intrinsic.json    # 相机内参（入库；2026-10-26 重标：fx=314.9 fy=317.0，

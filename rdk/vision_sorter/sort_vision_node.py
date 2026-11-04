@@ -152,6 +152,8 @@ class SortVisionNode(Node):
         self.stat_blank = 0                # 因抓取窗口被屏蔽的检测消息数
         self.stat_reject = 0               # 32 回 ERR 的次数（坐标被限位保护拒收）
         self.rejects = []                  # [(x_mm, y_mm, t)] 被拒位置黑名单
+        self.grab_hist = deque(maxlen=64)   # [(x_mm, y_mm, t)] 已下发过的位置
+        self.stat_repeat_skip = 0           # 同一处下发过多而被跳过的目标数
         self.last_sent_xy = None           # 最近一次真正下发的 (x, y) mm
         self.stat_color_fail = 0
         self.stat_blocked = 0              # 被安全闸拦下的次数
@@ -1023,6 +1025,42 @@ class SortVisionNode(Node):
         self.stat_hit += 1
         targets.sort(key=lambda d: -d["conf"])
 
+        # 同一位置反复抓：要么 32 没夹住（物料还在原地），要么物料已被搬走而
+        # 模型还在原地误检。一个位置在窗口内最多下发 GRAB_REPEAT_MAX 次，超过
+        # 就换下一颗，否则会一直对着同一处空抓。
+        if self.grab_hist:
+            win = float(getattr(C, "GRAB_REPEAT_WINDOW_S", 180.0))
+            since = time.time() - win
+            hist = [h for h in self.grab_hist if h[2] >= since]
+            if len(hist) != len(self.grab_hist):
+                self.grab_hist = deque(hist, maxlen=self.grab_hist.maxlen)
+            lim = int(getattr(C, "GRAB_REPEAT_MAX", 2))
+            rad = float(getattr(C, "GRAB_REPEAT_MM", 20.0))
+            kept = []
+            for t in targets:
+                xy = self._target_xy_mm(t)
+                if xy is None:
+                    kept.append(t)
+                    continue
+                tries = sum(1 for h in hist
+                            if (xy[0] - h[0]) ** 2 + (xy[1] - h[1]) ** 2
+                            <= rad * rad)
+                if tries >= lim:
+                    self.stat_repeat_skip += 1
+                    continue
+                kept.append(t)
+            if len(kept) != len(targets):
+                self.get_logger().warn(
+                    "同一位置已下发 %d 次仍被检出，跳过 %d 个目标"
+                    "（疑似空抓或误检；窗口 %.0fs，半径 %.0fmm）"
+                    % (lim, len(targets) - len(kept), win, rad),
+                    throttle_duration_sec=5.0)
+                targets = kept
+                if not targets:
+                    self._cand_c = None
+                    self._cand_hits = 0
+                    return
+
         # 调试：把当前所有有效目标发出去
         self.pub_debug.publish(String(data=json.dumps(
             {"n": len(targets), "top": targets[0]}, ensure_ascii=False)))
@@ -1301,6 +1339,8 @@ class SortVisionNode(Node):
         self.lock_center = (cx, cy)        # 锁定该物料，防重复下发
         self.lock_time = now
         self.last_sent_xy = (int(round(x_mm)), int(round(y_mm)))
+        # 记住这次下发的位置：同一处反复下发就是空抓或误检
+        self.grab_hist.append((float(x_mm), float(y_mm), now))
         self._begin_grab(now)              # 进入抓取窗口，期间屏蔽检测
         if not self.auto_trigger:
             self.armed = False          # 单次触发模式：发一次就不再自动触发
@@ -1430,13 +1470,15 @@ class SortVisionNode(Node):
             "统计: 检测消息=%d 含目标=%d 下发=%d 屏蔽=%d 拒绝=%d 颜色失败=%d "
             "安全闸拦截=%d 串口失败=%d 边缘外推=%d 抓取点精修=%d/%d 帧缓存=%d "
             "本地推理=%.1fms busy=%s 串口=%s 等新帧=%d 等稳定=%d 越界打回=%d"
+            " 重复跳过=%d"
             % (self.stat_det, self.stat_hit, self.stat_fire, self.stat_blank,
                self.stat_reject, self.stat_color_fail, self.stat_blocked,
                self.stat_send_fail,
                self.stat_edge, self.stat_refine_ok, self.stat_refine_fb,
                len(self.frames), self.stat_infer_ms, self._busy_text(),
                self._serial_state_text(), self.stat_wait_frame,
-               self.stat_stable, self.stat_out_range))
+               self.stat_stable, self.stat_out_range,
+               self.stat_repeat_skip))
 
     def destroy_node(self):
         if self.serial_worker:
