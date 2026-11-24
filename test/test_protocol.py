@@ -112,9 +112,24 @@ def test_downlink():
     check("物料号 = 形状*10+颜色 且互不重复（0~9 形状）",
           len({comm.material_id(s, c)[0] for s in C.SHAPE_IDS
                for c in C.COLOR_IDS}) == len(C.SHAPE_IDS) * len(C.COLOR_IDS))
-    check("旧形状（10/11）整体编号超出 0~99 → 返回 None",
-          comm.material_id("cone", "red")[0] is None
-          and comm.material_id("hollow_cube", "white")[0] is None)
+    check("旧形状（10/11）整体编号走第二段 100~119",
+          comm.material_id("cone", "red")[0] == 100
+          and comm.material_id("cone", "white")[0] == 109
+          and comm.material_id("hollow_cube", "red")[0] == 110
+          and comm.material_id("hollow_cube", "white")[0] == 119,
+          str([comm.material_id("cone", "red")[0],
+               comm.material_id("hollow_cube", "white")[0]]))
+    check("旧形状编号与 0~9 不冲突（12×10 = 120 个唯一编号）",
+          len({comm.material_id(s, c)[0] for s in C.SHAPE_IDS_ALL
+               for c in C.COLOR_IDS}) == len(C.SHAPE_IDS_ALL) * len(C.COLOR_IDS))
+    _mode_bak = C.FRAME_ID_MODE
+    C.FRAME_ID_MODE = "combined"
+    _legacy_comb = (comm.build_frame("cone", "red", 0, 0)[2],
+                    comm.build_frame("hollow_cube", "white", 0, 0)[2],
+                    comm.build_frame("cube", "white", 0, 0)[2])
+    C.FRAME_ID_MODE = _mode_bak
+    check("combined 口径下旧形状也能下发（100/119，新形状不变 59）",
+          _legacy_comb == (100, 119, 59), str(_legacy_comb))
     check("split 口径 [2]=形状号（旧形状 10/11 也直接发形状号）", all(
         comm.build_frame(s, c, 0, 0)[2] == C.SHAPE_IDS_ALL[s]
         for s in C.SHAPE_IDS_ALL for c in C.COLOR_IDS))
