@@ -4,7 +4,7 @@ import numpy as np
 from ultralytics import YOLO
 
 GC = "C:/Users/34559/Desktop/GC"
-NAMES = ["hollow_cube","tetrahedron","pentagonal_prism","triangular_prism","cone","cylinder","hemisphere","cube"]
+NAMES = ["hexagonal_prism","pentagonal_prism","triangular_prism","cylinder","cube","tetrahedron","cuboid","pentahedron","frustum","sphere"]
 PT = sys.argv[1] if len(sys.argv) > 1 else GC + "/runs/v8s_1032/weights/best.pt"
 
 

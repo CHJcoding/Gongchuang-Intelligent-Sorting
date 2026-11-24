@@ -14,9 +14,12 @@ CAM_FPS = 30
 # 2026-10-29：新模型由业务节点直接推理，不再订阅 dnn_node_example。
 # 模型输入 640×640，6 输出 = (cls, bbox) × 3 个尺度；bbox 是 float32 + NHWC。
 USE_LOCAL_DETECTION = True
-YOLO_BIN_MODEL = "/root/vision_ws/gc_best_1029.bin"
+# 板端当前在跑的 bin（13 类，含 LK/BQ/YZ 等场景类，过渡期用）
+# 换新数据集 10 类 bin 后改这里，并保证 YOLO_NUM_CLASSES 与实际类别数一致，
+# 否则 yolov8_bpu.decode_outputs() 会抛「cls 形状 ... 与 num_classes 不匹配」而检不出目标。
+YOLO_BIN_MODEL = "/root/vision_ws/final_1_finish.bin"
 YOLO_IMGSZ = 640
-YOLO_NUM_CLASSES = 8
+YOLO_NUM_CLASSES = 10   # 新数据集 10 类纯形状（2026-11-24）
 YOLO_CONF_THRES = 0.60
 YOLO_IOU_THRES = 0.45
 YOLO_INFER_PERIOD_S = 0.05   # 最多约 20 Hz，避免图像回调被推理完全占满
@@ -28,70 +31,179 @@ DEBUG_IMAGE_TOPIC = "/image_annotated"
 DEBUG_IMAGE_JPEG_QUALITY = 92   # 80->92：预览要看清细节，80 在 640x480 上已经能看出糊
 DEBUG_BOX_FIT = True
 DEBUG_DRAW_RAW_BOX = True
-# 8 类形状：顺序即 class_id，必须与 best_1029.pt 的 model.names 完全一致
+# ============ 形状表：class_id / 缩写 / 业务名 / 中文 / 32 形状号 一一映射 ============
+# 两套编号不要混：
+#   class_id  = 模型输出数组的下标（0~9，顺序锁死为下面这张表，必须与数据集
+#               classes.txt / data.yaml / model.names 完全一致，改顺序=换模型）
+#   shape_id  = 32/H7 那张形状表的下标（0~11，见 MATERIAL_SHAPE_TABLE），
+#               由 SHAPE_IDS（当前模型）/ SHAPE_IDS_ALL（含旧形状）翻译
+# 两者都是 0~9，但顺序完全不同（例如 class_id 4=正方体 → shape_id 5），
+# 所以任何地方都不能把 class_id 直接当 shape_id 发出去，必须过 SHAPE_IDS。
+#
+#   class_id  缩写   业务名（代码里用）   中文      32 形状号
+#   --------  -----  ------------------  --------  ----------
+#      0       LLZ    hexagonal_prism     六棱柱        8
+#      1       WLZ    pentagonal_prism    五棱柱        7
+#      2       SLZ    triangular_prism    三棱柱        3
+#      3       YZHU   cylinder            圆柱          6
+#      4       ZFT    cube                正方体        5
+#      5       SMT    tetrahedron         四面体        9
+#      6       CFT    cuboid              长方体        0
+#      7       WMT    pentahedron         五面体        1
+#      8       YTAI   frustum             圆台          4
+#      9       QIU    sphere              球            2
+#   ------------------------------------------------------------------
+#      —        —     cone                圆锥         10   ← 旧数据集，模型不再输出
+#      —        —     hollow_cube         镂空正方体   11   ← 旧数据集，模型不再输出
+#
+# 旧模型把球叫 hemisphere，与 sphere 是同一个形状 → parse_yolo_class() 归一成 sphere(2)。
+# 10/11 只能靠人指定或换回旧模型；整体物料号（形状*10+颜色）对它们超界，只走 split 口径。
 SHAPE_NAMES = [
-    "hollow_cube", "tetrahedron", "pentagonal_prism", "triangular_prism",
-    "cone", "cylinder", "hemisphere", "cube",
+    "hexagonal_prism", "pentagonal_prism", "triangular_prism", "cylinder",
+    "cube", "tetrahedron", "cuboid", "pentahedron", "frustum", "sphere",
 ]
 SHAPE_NAMES_CN = {
-    "hollow_cube": "镂空正方体",
-    "tetrahedron": "正四面体",
+    "hexagonal_prism": "六棱柱",
     "pentagonal_prism": "五棱柱",
     "triangular_prism": "三棱柱",
-    "cone": "圆锥",
     "cylinder": "圆柱",
-    "hemisphere": "球",
-    "cube": "实心正方体",
+    "cube": "正方体",
+    "tetrahedron": "四面体",
+    "cuboid": "长方体",
+    "pentahedron": "五面体",
+    "frustum": "圆台",
+    "sphere": "球",
 }
+# 模型类别缩写 -> 业务形状名（板端 config.py 用它把 YOLO 类别名翻译成形状名）
+SHAPE_ALIASES = {
+    "LLZ": "hexagonal_prism",
+    "WLZ": "pentagonal_prism",
+    "SLZ": "triangular_prism",
+    "YZHU": "cylinder",
+    "ZFT": "cube",
+    "SMT": "tetrahedron",
+    "CFT": "cuboid",
+    "WMT": "pentahedron",
+    "YTAI": "frustum",
+    "QIU": "sphere",
+}
+# 数据集类别缩写，顺序 = class_id = 模型输出顺序（与上面一一映射表第 2 列一致）
+YOLO_CLASS_NAMES = [
+    "LLZ", "WLZ", "SLZ", "YZHU", "ZFT", "SMT", "CFT", "WMT", "YTAI", "QIU",
+]
+# 颜色后缀（旧模型用 “形状_颜色” 命名时用来拆出颜色）
+_COLOR_SUFFIXES = ("red", "green", "orange", "yellow", "brown",
+                   "blue", "purple", "pink", "black", "white")
+# 旧模型类名 -> 现行业务名（只是换了叫法，物理上是同一个形状）
+_PARSE_ALIASES = {"hemisphere": "sphere"}
+
+
+def _resolve_shape(token):
+    """把类别令牌解析成业务形状名；不认得的返回 None。"""
+    token = str(token).strip()
+    if not token:
+        return None
+    if token in SHAPE_IDS_ALL:                 # 英文全称：hexagonal_prism / cone ...
+        return token
+    if token in SHAPE_ALIASES:                 # 新数据集缩写：LLZ / WLZ ...
+        return SHAPE_ALIASES[token]
+    if token in SHAPE_NAMES_CN:                # 中文名兜底
+        return token
+    alias = _PARSE_ALIASES.get(token)
+    if alias:
+        return alias
+    alias = _PARSE_ALIASES.get(token.lower())
+    if alias:
+        return alias
+    return SHAPE_ALIASES.get(token.upper())
+
+
+def parse_yolo_class(class_name):
+    """把 YOLO 类别名解析成 (业务形状名, 颜色名或 None)。
+
+    新数据集是纯形状类（如 LLZ），颜色一律由 HSV 判色给出 → 颜色返回 None；
+    兼容旧的 “形状_颜色” 命名（如 ZFT_green），此时颜色随类别一起返回。
+    旧数据集的类名（hollow_cube / cone / hemisphere）仍然认：
+    hollow_cube→hollow_cube(11)、cone→cone(10)、hemisphere→sphere(2)，
+    这样换回旧 bin 也不用改代码。
+    完全认不出的返回 (None, None)，调用方会打 “未知 YOLO 类别” 并跳过该框。
+    """
+    name = str(class_name).strip()
+    color = None
+    if "_" in name:
+        head, _, tail = name.rpartition("_")
+        if tail in _COLOR_SUFFIXES:
+            name, color = head, tail
+    shape = _resolve_shape(name)
+    if shape is None or shape not in SHAPE_IDS_ALL:
+        return None, None
+    return shape, color
 
 # ============ 物料编号（与 STM32 侧 10x10 表对齐，2026-10-26）============
 # STM32 侧是一张 10 行 x 10 列的表，物料编号 = 形状*10 + 颜色：
 #
 #          红0  橙1  黄2  绿3  棕4  蓝5  紫6  品7  黑8  白9
 #   0 长方体     0    1    2    3    4    5    6    7    8    9
-#   1 镂空正方体 10   11   12   13   14   15   16   17   18   19
+#   1 五面体    10   11   12   13   14   15   16   17   18   19
 #   2 球        20   21   22   23   24   25   26   27   28   29
 #   3 三棱柱    30   31   32   33   34   35   36   37   38   39
-#   4 圆锥      40   41   42   43   44   45   46   47   48   49
+#   4 圆台      40   41   42   43   44   45   46   47   48   49
 #   5 正方体    50   51   52   53   54   55   56   57   58   59
 #   6 圆柱      60   61   62   63   64   65   66   67   68   69
 #   7 五棱柱    70   71   72   73   74   75   76   77   78   79
 #   8 六棱柱    80   81   82   83   84   85   86   87   88   89
-#   9 三棱锥    90   91   92   93   94   95   96   97   98   99
+#   9 四面体    90   91   92   93   94   95   96   97   98   99
 #
-# 新 8 类模型已覆盖 1/2/3/4/5/6/7/9，缺 0(长方体) 和 8(六棱柱)。
+# 2026-11-24：新数据集删掉了「镂空正方体」和「圆锥」，补进「五面体」和「圆台」，
+# 于是 1 号行改指五面体、4 号行改指圆台 —— H7 固件的表必须同步改这两行，
+# 否则判出五面体/圆台时会按镂空正方体/圆锥去动作。
 SHAPE_IDS = {
-    "hollow_cube": 1,
-    "hemisphere": 2,
+    "cuboid": 0,
+    "pentahedron": 1,
+    "sphere": 2,
     "triangular_prism": 3,
-    "cone": 4,
+    "frustum": 4,
     "cube": 5,
     "cylinder": 6,
     "pentagonal_prism": 7,
+    "hexagonal_prism": 8,
     "tetrahedron": 9,
 }
-# 模型里没有、但 32 的表里有的形状（识别不到就会把它们判成别的类，需谨慎）
-# 新 8 类已补齐 5（实心正方体）；仍缺 0 和 8，下面会由 assert 校验。
-SHAPE_IDS_MISSING = {0: "长方体", 8: "六棱柱"}
+# 旧数据集里的形状（现场仍有实物）：新数据集把它们删掉了，但业务上还要能识别/下发，
+# 所以保留下来，占用 32 表新增的 10、11 两行。
+# 注意：整体物料号 = 形状*10+颜色 只对 0~9 形状成立；10/11 形状只能走 split 口径
+#（[2]=形状号、[3]=颜色号），combined 口径会因超出 0~99 而发 255。
+SHAPE_IDS_LEGACY = {
+    "cone": 10,          # 圆锥（旧 4 号行，已让位给圆台）
+    "hollow_cube": 11,   # 镂空正方体（旧 1 号行，已让位给五面体）
+}
+# 所有可下发形状 = 当前模型能识别的 + 旧数据集保留的
+SHAPE_IDS_ALL = dict(SHAPE_IDS)
+SHAPE_IDS_ALL.update(SHAPE_IDS_LEGACY)
+# 32 表里有、但当前模型识别不到的（旧形状只能靠人工指定/换回旧模型）
+SHAPE_IDS_MISSING = {10: "圆锥", 11: "镂空正方体"}
 
 
 # ============ 32 侧接收口径（权威表，2026-10-28 用户给定）============
 # 这张表是"STM32 收到什么就是什么"的唯一口径来源：形状号 -> 中文名。
-# 十个号都有实物（2 号是球），没有预留空号。
+# 0~9 是新数据集的十个形状（2 号是球，现场都有实物）；
+# 10、11 是保留的旧形状（圆锥 / 镂空正方体），当前模型识别不到，只能人工指定。
 # 代码里凡是需要"形状号 -> 名字"的地方都查这张表，避免注释和代码两套口径漂移。
 # 换模型补 0/8 时：改 SHAPE_NAMES / SHAPE_NAMES_CN / SHAPE_IDS 三处即可，
 # 下面两条 assert 会校验"模型类 <-> 32 形状号 <-> 缺失表"三者是否自洽。
 MATERIAL_SHAPE_TABLE = {
     0: "长方体",
-    1: "镂空正方体",
+    1: "五面体",
     2: "球",
     3: "三棱柱",
-    4: "圆锥",
+    4: "圆台",
     5: "正方体",
     6: "圆柱",
     7: "五棱柱",
     8: "六棱柱",
-    9: "三棱锥",
+    9: "四面体",
+    10: "圆锥",
+    11: "镂空正方体",
 }
 # 形状号 -> 名字（非法值返回 None，方便调用方决定怎么打日志）
 def shape_cn(shape_id):
@@ -107,11 +219,13 @@ def shape_cn(shape_id):
 # 且 SHAPE_IDS 只能映射到表里存在的形状号，"表里有但模型没有"的集合必须与
 # SHAPE_IDS_MISSING 完全一致（换新模型时若漏改一处，import 立刻报错）。
 _SHAPE_IDS_USED = set(SHAPE_IDS.values())
+_SHAPE_IDS_ALL_USED = set(SHAPE_IDS_ALL.values())
 assert all(MATERIAL_SHAPE_TABLE.values()), \
     "MATERIAL_SHAPE_TABLE 里有空名: %s" % [
         k for k, v in MATERIAL_SHAPE_TABLE.items() if not v]
-assert _SHAPE_IDS_USED <= set(MATERIAL_SHAPE_TABLE), \
-    "SHAPE_IDS 出现了表里没有的形状号: %s" % (_SHAPE_IDS_USED - set(MATERIAL_SHAPE_TABLE))
+assert _SHAPE_IDS_ALL_USED <= set(MATERIAL_SHAPE_TABLE), \
+    "SHAPE_IDS_ALL 出现了表里没有的形状号: %s" % (
+        _SHAPE_IDS_ALL_USED - set(MATERIAL_SHAPE_TABLE))
 assert set(SHAPE_IDS_MISSING) == {
     sid for sid, n in MATERIAL_SHAPE_TABLE.items() if n and sid not in _SHAPE_IDS_USED
 }, "SHAPE_IDS_MISSING 与 MATERIAL_SHAPE_TABLE 不一致"

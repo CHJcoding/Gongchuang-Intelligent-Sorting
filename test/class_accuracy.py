@@ -6,8 +6,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from ultralytics import YOLO
 
-names = ["hollow_cube","tetrahedron","pentagonal_prism","triangular_prism",
-         "cone","cylinder","hemisphere","cube"]
+names = ["hexagonal_prism","pentagonal_prism","triangular_prism","cylinder",
+         "cube","tetrahedron","cuboid","pentahedron","frustum","sphere"]
 fold = {"LK":0,"SMT":1,"WLZ":2,"SLZ":3,"YZHU":4,"YZ":5,"BQ":6,"CUBE":7}
 ds = Path(sys.argv[1]); split = sys.argv[2]
 for w in sys.argv[3:]:

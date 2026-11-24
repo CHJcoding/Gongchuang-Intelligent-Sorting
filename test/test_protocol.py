@@ -84,34 +84,40 @@ def test_downlink():
     check("x/y 小端且值正确", (x, y) == (-12, 407), "%s" % ((x, y),))
 
     # ---- split 口径：两个字节分别是形状号 / 颜色号 ----
-    fr2 = comm.build_frame("hollow_cube", "orange", 10, 20)
-    check("镂空橙 [2]=1 [3]=1", fr2[2] == 1 and fr2[3] == 1,
+    fr2 = comm.build_frame("pentahedron", "orange", 10, 20)
+    check("五面体橙 [2]=1 [3]=1", fr2[2] == 1 and fr2[3] == 1,
           " ".join("%02X" % b for b in fr2))
-    check("镂空橙整帧", " ".join("%02X" % b for b in fr2) == "AA 55 01 01 0A 00 14 00 87 0D",
+    check("五面体橙整帧", " ".join("%02X" % b for b in fr2) == "AA 55 01 01 0A 00 14 00 87 0D",
           " ".join("%02X" % b for b in fr2))
     # 物料号（combined 口径，节点日志里仍在用）= 形状*10 + 颜色
-    check("物料号 红色镂空 = 10", comm.material_id("hollow_cube", "red")[0] == 10)
+    check("物料号 红色镂空 = 10", comm.material_id("pentahedron", "red")[0] == 10)
     check("物料号 圆柱+白 = 69", comm.material_id("cylinder", "white")[0] == 69)
     check("物料号 五棱柱+黑 = 78",
           comm.material_id("pentagonal_prism", "black")[0] == 78)
-    check("物料号 三棱锥+紫 = 96",
+    check("物料号 四面体+紫 = 96",
           comm.material_id("tetrahedron", "purple")[0] == 96)
     check("形状行号不是 enumerate 顺序",
-          comm.SHAPE_ID["cone"] == 4 and comm.SHAPE_ID["cylinder"] == 6
+          comm.SHAPE_ID["frustum"] == 4 and comm.SHAPE_ID["cylinder"] == 6
           and comm.SHAPE_ID["tetrahedron"] == 9, str(comm.SHAPE_ID))
-    check("形状号与 config.SHAPE_IDS 一致",
-          comm.SHAPE_ID == C.SHAPE_IDS, str(comm.SHAPE_ID))
-    check("每种形状都有编号（不许漏配）",
-          set(C.SHAPE_NAMES) == set(C.SHAPE_IDS),
-          str(set(C.SHAPE_NAMES) - set(C.SHAPE_IDS)))
-    check("32 表里有、我们没有的形状已登记",
-          set(C.SHAPE_IDS_MISSING) == {0, 8}, str(C.SHAPE_IDS_MISSING))
-    check("物料号 = 形状*10+颜色 且互不重复",
+    check("形状号与 config.SHAPE_IDS_ALL 一致",
+          comm.SHAPE_ID == C.SHAPE_IDS_ALL, str(comm.SHAPE_ID))
+    check("模型 10 类都有编号（不许漏配）",
+          set(C.SHAPE_NAMES) <= set(C.SHAPE_IDS_ALL),
+          str(set(C.SHAPE_NAMES) - set(C.SHAPE_IDS_ALL)))
+    check("旧形状保留在 10/11（圆锥 / 镂空正方体）",
+          C.SHAPE_IDS_ALL.get("cone") == 10
+          and C.SHAPE_IDS_ALL.get("hollow_cube") == 11, str(C.SHAPE_IDS_ALL))
+    check("32 表里模型识别不到的已登记为 10/11",
+          set(C.SHAPE_IDS_MISSING) == {10, 11}, str(C.SHAPE_IDS_MISSING))
+    check("物料号 = 形状*10+颜色 且互不重复（0~9 形状）",
           len({comm.material_id(s, c)[0] for s in C.SHAPE_IDS
                for c in C.COLOR_IDS}) == len(C.SHAPE_IDS) * len(C.COLOR_IDS))
-    check("编号字节一律 0~99", all(
-        comm.build_frame(s, c, 0, 0)[2] < 100
-        for s in C.SHAPE_IDS for c in C.COLOR_IDS))
+    check("旧形状（10/11）整体编号超出 0~99 → 返回 None",
+          comm.material_id("cone", "red")[0] is None
+          and comm.material_id("hollow_cube", "white")[0] is None)
+    check("split 口径 [2]=形状号（旧形状 10/11 也直接发形状号）", all(
+        comm.build_frame(s, c, 0, 0)[2] == C.SHAPE_IDS_ALL[s]
+        for s in C.SHAPE_IDS_ALL for c in C.COLOR_IDS))
 
     # 颜色编号固定，不随 HSV 字典增删漂移
     check("green=3", comm.COLOR_ID["green"] == 3)
@@ -1248,39 +1254,44 @@ def test_material_shape_table():
     """32 侧接收口径（权威表）：形状号 -> 中文名，十个形状都有实物。"""
     import config as C
     T = C.MATERIAL_SHAPE_TABLE
-    check("表覆盖 0~9 全部十个形状号", set(T) == set(range(10)), str(sorted(T)))
-    check("表里没有空号（十个形状现场都有实物）", all(T.values()),
+    check("表覆盖 0~11（0~9 新数据集 + 10/11 旧形状保留）",
+          set(T) == set(range(12)), str(sorted(T)))
+    check("表里没有空号（形状都有实物）", all(T.values()),
           str([k for k, v in T.items() if not v]))
     check("2 号是球（用户 10-28 确认球是有的）", T.get(2) == "球", repr(T.get(2)))
     check("shape_cn(2) 能查回 球", C.shape_cn(2) == "球")
     check("非法/越界形状号返回 None",
           C.shape_cn(99) is None and C.shape_cn(None) is None
           and C.shape_cn("x") is None)
-    want = {0: "长方体", 1: "镂空正方体", 2: "球", 3: "三棱柱", 4: "圆锥",
-            5: "正方体", 6: "圆柱", 7: "五棱柱", 8: "六棱柱", 9: "三棱锥"}
-    check("十个形状名称与用户给定表逐字一致", T == want,
-          str(set(T.items()) ^ set(want.items())))
+    want = {0: "长方体", 1: "五面体", 2: "球", 3: "三棱柱", 4: "圆台",
+            5: "正方体", 6: "圆柱", 7: "五棱柱", 8: "六棱柱", 9: "四面体",
+            10: "圆锥", 11: "镂空正方体"}
+    check("形状名称与用户给定表逐字一致（0~9 新数据集 + 10/11 旧形状保留）",
+          T == want, str(set(T.items()) ^ set(want.items())))
     check("shape_cn 能查回中文名",
-          C.shape_cn(0) == "长方体" and C.shape_cn(4) == "圆锥"
-          and C.shape_cn(9) == "三棱锥")
-    # 模型 7 类 -> 32 形状号，必须都落在表里
+          C.shape_cn(0) == "长方体" and C.shape_cn(4) == "圆台"
+          and C.shape_cn(9) == "四面体"
+          and C.shape_cn(10) == "圆锥" and C.shape_cn(11) == "镂空正方体")
+    # 模型 10 类 -> 32 形状号，必须都落在表里
     bad = [k for k, v in C.SHAPE_IDS.items() if C.shape_cn(v) is None]
     check("SHAPE_IDS 的每个形状号都能在权威表里查到", not bad, str(bad))
     check("SHAPE_IDS 映射到的中文名与模型类中文名语义一致",
-          C.shape_cn(C.SHAPE_IDS["hemisphere"]) == "球"
+          C.shape_cn(C.SHAPE_IDS["sphere"]) == "球"
           and C.shape_cn(C.SHAPE_IDS["triangular_prism"]) == "三棱柱"
-          and C.shape_cn(C.SHAPE_IDS["cone"]) == "圆锥"
+          and C.shape_cn(C.SHAPE_IDS["frustum"]) == "圆台"
           and C.shape_cn(C.SHAPE_IDS["cylinder"]) == "圆柱"
           and C.shape_cn(C.SHAPE_IDS["pentagonal_prism"]) == "五棱柱"
-          and C.shape_cn(C.SHAPE_IDS["hollow_cube"]) == "镂空正方体"
+          and C.shape_cn(C.SHAPE_IDS["pentahedron"]) == "五面体"
+          and C.shape_cn(C.SHAPE_IDS["hexagonal_prism"]) == "六棱柱"
+          and C.shape_cn(C.SHAPE_IDS["cuboid"]) == "长方体"
           and C.shape_cn(C.SHAPE_IDS["cube"]) == "正方体"
-          and C.shape_cn(C.SHAPE_IDS["tetrahedron"]) == "三棱锥")
-    check("模型缺的 2 个形状 = 长方体/六棱柱",
-          set(C.SHAPE_IDS_MISSING) == {0, 8}, str(C.SHAPE_IDS_MISSING))
-    check("模型能用 + 模型缺的 = 表里全部十个形状号",
-          set(C.SHAPE_IDS.values()) | set(C.SHAPE_IDS_MISSING) == set(T),
-          str(set(C.SHAPE_IDS.values()) | set(C.SHAPE_IDS_MISSING)))
-    # 物料号自检：编号 = 形状*10 + 颜色，,七个可用形状号覆盖的编号段互不重叠
+          and C.shape_cn(C.SHAPE_IDS["tetrahedron"]) == "四面体")
+    check("旧形状（圆锥/镂空正方体）保留在 10/11 两行",
+          set(C.SHAPE_IDS_MISSING) == {10, 11}, str(C.SHAPE_IDS_MISSING))
+    check("模型能用 + 模型缺的 = 表里全部形状号（0~11）",
+          set(C.SHAPE_IDS_ALL.values()) | set(C.SHAPE_IDS_MISSING) == set(T),
+          str(set(C.SHAPE_IDS_ALL.values()) | set(C.SHAPE_IDS_MISSING)))
+    # 物料号自检：编号 = 形状*10 + 颜色，0~9 形状号覆盖的编号段互不重叠
     used = {sid * 10 + cid for sid in C.SHAPE_IDS.values()
             for cid in C.COLOR_IDS.values()}
     check("形状号 -> 互不重叠的十位段",
