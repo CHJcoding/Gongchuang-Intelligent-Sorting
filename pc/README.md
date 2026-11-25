@@ -39,6 +39,9 @@ D:/yolo/envs/yolo/python.exe pc/pc_sort.py --source near --port COM7
 |---|---|---|
 | `pc/pc_config.py` | 所有 PC 端参数（相机序号、串口、权重、阈值） | 已写好 |
 | `pc/pc_sort.py` | 主程序 | 已写好 |
+| `pc/hsv_calib.py` | 颜色阈值标定（交互 / 批量 / 校验） | 已写好，待真机标定 |
+| `pc/calib_intrinsic.py` | 内参标定（棋盘格 + 四项体检） | 已写好，待真机标定 |
+| `pc/calib_handeye.py` | 手眼标定（eye-in-hand / eye-to-hand） | 已写好，待真机标定 |
 | `camera_intrinsic.json` | 近端相机内参 | 已有（板端 10-26 重标那份） |
 | `camera_intrinsic_top.json` | 顶部相机内参 | **待标**（深度的还没插） |
 | `hand_eye_near.json` | 近端手眼（eye-in-hand） | **待标** |
@@ -101,10 +104,45 @@ python pc/pc_sort.py --source near --camera-index 1
    把各色的 H/S/V 中位数记下来，照着改 `pc_config.COLOR_RANGES_OVERRIDE`
    里的区间（只写要改的颜色，板端原值不动）。
 
-2. **手眼**。相机位置一变（或者换了台电脑/换了相机），手眼必须重标：
-   板端用的是 4 锚点法（棋盘格 4 个内角 + 32 报坐标），工具还是
-   `tools/collect_anchors.py` + `tools/planar_calib.py`，只是把结果写到
-   `hand_eye_near.json`。
+2. **内参**（换了镜头/改了分辨率/换相机都要重标）。PC 端工具：
+
+   ```bash
+   python pc/calib_intrinsic.py --role near
+   ```
+
+   把棋盘格（9×6 内角、格子 24mm）举到相机前，摆 12~20 个位姿：
+   **画面四角都要摆到**，倾斜要够（不要全是正对），每次按 `SPACE`；
+   按 `s` 解算保存为 `camera_intrinsic_near.json`。
+   工具会拒收"和已有样本太像"的照片，四角覆盖率不够会警告。
+
+   保存前它会自己体检：重投影误差 <0.5px、单应残余 <1.5px、
+   可逆半径 >1.6（不会在画面边角折叠）、各向异性 <1.5（不会某个方向
+   修正特别大）。任何一项不过，就别用这份内参。
+
+   换机器/想复核已有内参：`python pc/calib_intrinsic.py --check camera_intrinsic_near.json`
+
+3. **手眼**。相机位置一变（或者换了台电脑/换了相机），手眼必须重标。
+   两套模式，看你相机装在哪：
+
+   - **相机随夹爪动**（装在夹爪上）：`python pc/calib_handeye.py --mode eye_in_hand --role near --port COM7`
+     棋盘格固定在台面上别动，机械臂带着相机走 4~6 个不同位姿，
+     每个位姿停稳后按 `SPACE`。
+   - **相机固定**（装在顶上，夹爪在画面里）：`python pc/calib_handeye.py --mode eye_to_hand --role top --port COM7`
+     夹爪依次顶住棋盘角点 `10 16 37 43 11`（矩形四角 + 一个不对称点），
+     一个位置一条记录。
+
+   ⚠ **朝向必须人工确认**：窗口里会把"即将记录的那个角"画成红点。
+   按 `m` 循环 identity / rot180 / flipH / flipV，直到**红点落在你实际
+   顶住的那个角上**再按 `SPACE`。这一步不能省 —— 矩形四角在整体转
+   180° 后是同一个构型，残差数学上一样小（实测都 0.00mm），没有任何
+   算法能替你判断朝向；选错会得到一个镜像/转 180° 的矩阵，
+   抓取位置全错但看起来"标定成功了"。
+
+   解算后验收：**平均 ≤5mm、最大 ≤8mm**，超过就重标（通常是点位没停稳，
+   或者机械臂走位跨度太小 —— 工具会提示"跨度不足"，要求 L 形走位）。
+
+   老方案（板端 4 锚点）还在 `tools/collect_anchors.py` + `tools/planar_calib.py`，
+   现在作为备选：只在 PC 上跑不了、必须用板子时用。
 
 ## 六、串口协议（跟板端完全一致）
 
