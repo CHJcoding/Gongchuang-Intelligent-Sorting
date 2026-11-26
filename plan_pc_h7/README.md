@@ -43,11 +43,14 @@ D:/yolo/envs/yolo/python.exe pc/pc_sort.py --source near --port COM7
 | `plan_pc_h7/hsv_calib.py` | 颜色阈值标定（交互 / 批量 / 校验） | 已写好，待真机标定 |
 | `plan_pc_h7/calib_intrinsic.py` | 内参标定（棋盘格 + 四项体检） | 已写好，待真机标定 |
 | `plan_pc_h7/calib_handeye.py` | 手眼标定（eye-in-hand / eye-to-hand） | 已写好，待真机标定 |
+| `plan_pc_h7/cameras.py` | 按 DirectShow 设备名找相机序号 | 已用（pygrabber） |
+| `plan_pc_h7/list_cameras.py` | 列出所有相机并各存一帧带编号的图 | 已用 |
 | `camera_intrinsic.json` | 近端相机内参 | 已有（板端 10-26 重标那份） |
 | `camera_intrinsic_top.json` | 顶部相机内参 | **待标**（深度的还没插） |
 | `hand_eye_near.json` | 近端手眼（eye-in-hand） | **待标** |
 | `hand_eye_top.json` | 顶部手眼（eye-to-hand） | **待标** |
-| `runs/v8s_vla_10cls/weights/best.pt` | 10 类形状模型 | 已有（mAP50 0.96） |
+| `runs/v8s_9cls_pinyin_1126c/weights/best.pt` | 拼音 9 类模型（vla 数据集训练） | 训练完自动生效（见下） |
+| `weights/10cls_1126b/gc_10cls_1126b.pt` | 归档的 10 类模型（类别名是缩写） | 兜底用，mAP50 0.919 |
 
 ⚠️ **两个相机的手眼矩阵绝不能共用**：近端是 eye-in-hand（相机跟着夹爪动，
 矩阵只在夹爪停住的那个位姿下有效），顶部是 eye-to-hand（固定安装）。
@@ -57,22 +60,66 @@ D:/yolo/envs/yolo/python.exe pc/pc_sort.py --source near --port COM7
 `--allow-uncalibrated`（只用于调试）。另外它会核对“用的是不是我叫的那个文件”——
 如果 `hand_eye_near.json` 不存在，它不会偷偷用 GC 根目录下板端那份旧矩阵。
 
+## 换模型：不用改任何代码
+
+`pc_config.WEIGHTS` 指向 `runs/v8s_9cls_pinyin_1126c/weights/best.pt`。
+`pc_config.resolve_weights()` 的查找顺序是：
+
+1. 命令行 `--weights` 或配置里的路径（存在就用）
+2. 归档模型 `weights/10cls_1126b/gc_10cls_1126b.pt`（已知能用）
+3. `runs/*/weights/best.pt` 里最新的一个（可能挑到训练半成品，会打警告）
+
+所以训练脚本写出 `best.pt` 后，**下一次运行自动就用新模型**，不需要改配置。
+
+类别名支持两种写法（都是同一批形状，只是命名不同），程序按名字翻译成业务形状名：
+
+| 数据集标签（拼音） | 板端缩写 | 业务形状 | 形状号 |
+|---|---|---|---|
+| `liulengzhu` | `LLZ` | hexagonal_prism 六棱柱 | 8 |
+| `wulengzhu` | `WLZ` | pentagonal_prism 五棱柱 | 7 |
+| `sanlengzhu` | `SLZ` | triangular_prism 三棱柱 | 3 |
+| `yuanzhu` | `YZHU` | cylinder 圆柱 | 6 |
+| `zhengfangti` | `ZFT` | cube 正方体 | 5 |
+| `simianti` | `SMT` | tetrahedron 四面体 | 9 |
+| `changfangti` | `CFT` | cuboid 长方体 | 0 |
+| `yuanzhui` | `YZ` | cone 圆锥 | 10 |
+| `qiu` | `QIU` | sphere 球 | 2 |
+
+注：五面体（`WMT`）与圆台（`YTAI`）目前**没有训练数据**，模型不会输出这两类。
+
 ## 三、两个相机怎么切
 
 `pc_config.CAMERAS` 里每个角色一块配置：
 
 ```python
-"near": {"enabled": True,  "kind": "uvc",    "index": 0, ...}   # C100 装在夹爪近端
-"top":  {"enabled": False, "kind": "gemini", ...}               # 顶上的深度相机
+"near": {"enabled": True,  "kind": "uvc",    "name": "USB Camera", "index": 1, ...}  # C100（夹爪近端）
+"top":  {"enabled": False, "kind": "gemini", ...}                                  # 顶上深度相机
 ```
+
+**按名字找相机，别记序号**：Windows 上 `cv2.VideoCapture(index)` 的序号会随插拔变，
+笔记本自带摄像头、IR 摄像头、ToDesk 虚拟摄像头都会挤进来。所以 `cameras.py` 用
+pygrabber 读 DirectShow 设备名，把 `name` 翻译成当前序号；名字找不到才退回 `index`。
+
+本机实测（2026-11-26）：
+
+| index | DirectShow 名字 | 说明 |
+|---|---|---|
+| 0 | `ASUS FHD webcam` | 笔记本自带，**不是** C100 |
+| 1 | `USB Camera` | C100（`VID_2BC5`），**默认用这个** |
+| 2 | `ToDesk Camera` | 虚拟摄像头，抓出来全黑 |
+
+启动时日志会打印 `[相机] 按名字 'USB Camera' 找到 index 1（USB Camera）`，
+看到这行就说明选对了。
 
 ```bash
 # 只跑近端
 python pc/pc_sort.py --source near
 # 两个都跑（各自一个窗口，各自一套内参/手眼）
 python pc/pc_sort.py --source near,top
-# 临时换相机序号（插了两个 UVC，分不清哪个是哪个时）
+# 临时强制某个序号（覆盖名字匹配，插了两个同名 UVC 时用）
 python pc/pc_sort.py --source near --camera-index 1
+# 看当前有哪些相机、哪张图是哪个
+python plan_pc_h7/list_cameras.py
 ```
 
 ## 四、深度相机（Gemini）怎么接

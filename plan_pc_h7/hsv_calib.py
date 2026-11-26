@@ -690,8 +690,13 @@ def main(argv=None):
     if args.check:
         return check_mode(args.check, args)
 
-    if args.camera_index is not None:
-        PC.CAMERAS["near"]["index"] = args.camera_index
+    import cameras
+    _cfg = PC.CAMERAS["near"]
+    _idx, _why = cameras.resolve_index(
+        name=_cfg.get("name"),
+        index=args.camera_index if args.camera_index is not None else _cfg.get("index"))
+    _cfg["index"] = _idx
+    print("[相机] %s" % _why)
 
     from pc_sort import DirFrames, UvcCamera, collect_images
     if args.replay:

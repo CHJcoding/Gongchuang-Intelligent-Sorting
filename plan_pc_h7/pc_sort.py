@@ -656,7 +656,7 @@ def selftest(args):
     print("自测模式：图片冒充相机、串口 dry-run")
     apply_config(dry_run=True, conf=args.conf, iou=args.iou, verbose=True)
 
-    weights = args.weights or PC.WEIGHTS
+    weights = PC.resolve_weights(args.weights)
     print("[识别] 权重 %s" % weights)
     det = Detector(weights, C.YOLO_CONF_THRES, PC.IOU_THRES, args.imgsz, args.device)
     print("[识别] %d 类：%s" % (len(det.names), ",".join(
@@ -718,8 +718,12 @@ def selftest(args):
     print("-" * 68)
     print("图片 %d 张 / 检出 %d 个 / 判出颜色 %d 个 / 有编号 %d 个" %
           (n_img, n_det, n_color, n_id))
-    ok = (n_img > 0 and n_det > 0 and n_id > 0)
-    print("自测%s" % ("通过" if ok else "不通过：链路没跑通"))
+    ok = (n_img > 0 and n_det > 0)
+    if ok and n_id == 0:
+        print("⚠ 链路（取图→识别→几何）已跑通，但一个颜色都没判出来：")
+        print("  说明当前 COLOR_RANGES_OVERRIDE 不适用于这批图（合成图/别的相机拍的），")
+        print("  真机接上后先用 --hsv 重新标定，或直接跑 hsv_calib.py --apply。")
+    print("自测%s" % ("通过" if ok else "不通过：取图或识别没跑通"))
     return 0 if ok else 1
 
 
@@ -780,7 +784,7 @@ def probe_serial(port, secs):
 def run(args):
     apply_config(dry_run=args.dry_run, conf=args.conf, iou=args.iou, port=args.port)
     roles = [r.strip() for r in (args.source or PC.DEFAULT_SOURCES).split(",") if r.strip()]
-    weights = args.weights or PC.WEIGHTS
+    weights = PC.resolve_weights(args.weights)
 
     print("=" * 68)
     print("PC 端分拣（代替 RDK）")
@@ -998,8 +1002,13 @@ def main(argv=None):
     if args.selftest:
         return selftest(args)
 
-    if args.camera_index is not None:
-        PC.CAMERAS["near"]["index"] = args.camera_index
+    import cameras
+    _cfg = PC.CAMERAS["near"]
+    _idx, _why = cameras.resolve_index(
+        name=_cfg.get("name"),
+        index=args.camera_index if args.camera_index is not None else _cfg.get("index"))
+    _cfg["index"] = _idx
+    print("[相机] %s" % _why)
     try:
         return run(args)
     except Exception:

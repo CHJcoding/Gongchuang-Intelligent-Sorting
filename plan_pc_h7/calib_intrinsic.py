@@ -366,8 +366,8 @@ def build_parser():
     p = argparse.ArgumentParser(description="PC 端相机内参标定")
     p.add_argument("--role", default="near", choices=["near", "top"])
     p.add_argument("--cols", type=int, default=9)
-    p.add_argument("--rows", type=int, default=6)
-    p.add_argument("--square", type=float, default=24.0, help="格子边长 mm")
+    p.add_argument("--rows", type=int, default=9)
+    p.add_argument("--square", type=float, default=20.0, help="格子边长 mm")
     p.add_argument("--width", type=int, default=640)
     p.add_argument("--height", type=int, default=480)
     p.add_argument("--camera-index", type=int, default=None)
@@ -418,10 +418,14 @@ def main(argv=None):
         return _finish(col, cfg, args, out)
 
     from pc_sort import UvcCamera
-    if args.camera_index is not None:
-        PC.CAMERAS[args.role]["index"] = args.camera_index
-    cam = UvcCamera(PC.CAMERAS[args.role].get("index", 0),
-                    args.width, args.height, 30)
+    import cameras
+    cfg_role = PC.CAMERAS[args.role]
+    idx, why = cameras.resolve_index(
+        name=cfg_role.get("name"),
+        index=args.camera_index if args.camera_index is not None else cfg_role.get("index"))
+    cfg_role["index"] = idx
+    print("[相机] %s" % why)
+    cam = UvcCamera(idx, args.width, args.height, 30)
     try:
         cam.open()
     except Exception as e:

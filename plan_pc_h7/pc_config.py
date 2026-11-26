@@ -21,8 +21,57 @@ INTRINSIC_TOP = os.path.join(GC_ROOT, "camera_intrinsic_top.json")
 HAND_EYE_NEAR = os.path.join(GC_ROOT, "hand_eye_near.json")
 HAND_EYE_TOP = os.path.join(GC_ROOT, "hand_eye_top.json")
 
-# YOLO 权重：vla 数据集训练的 10 类形状模型
-WEIGHTS = os.path.join(GC_ROOT, "runs", "v8s_vla_10cls", "weights", "best.pt")
+# YOLO 权重：vla 数据集训练的模型（拼音 9 类，与数据集标签一一对应）
+# 训练完会落在 GC\runs\v8s_9cls_pinyin_1126c\weights\best.pt；
+# 没训练完/文件被挪走时，下面的 resolve_weights() 会自动退回 runs 里最新的 best.pt。
+WEIGHTS = os.path.join(GC_ROOT, "runs", "v8s_9cls_pinyin_1126c", "weights", "best.pt")
+# 上面那份不存在时，用 GC\runs 下最近的 best.pt（按修改时间），并打印警告
+WEIGHTS_AUTO_FALLBACK = True
+# 再兜底：11-26 归档的 10 类模型（类别名是缩写，靠 config 的别名表也能解析）
+WEIGHTS_FALLBACK = os.path.join(GC_ROOT, "weights", "10cls_1126b", "gc_10cls_1126b.pt")
+
+
+def _newest_run_weights():
+    """在 GC\\runs\\*\\weights\\best.pt 里找修改时间最新的一个。"""
+    best, best_t = None, 0.0
+    runs = os.path.join(GC_ROOT, "runs")
+    if not os.path.isdir(runs):
+        return None
+    for name in os.listdir(runs):
+        p = os.path.join(runs, name, "weights", "best.pt")
+        try:
+            t = os.path.getmtime(p)
+        except OSError:
+            continue
+        if t > best_t:
+            best, best_t = p, t
+    return best
+
+
+def resolve_weights(path=None):
+    """返回实际要加载的权重路径；找不到就抛 FileNotFoundError 并说明查过哪些地方。
+
+    查找顺序：命令行/配置指定的路径 → 归档的已知好模型 → runs 里最新的 best.pt。
+    归档模型排在“最新”之前，是因为 runs 里可能有训练到一半被中断的目录，
+    按修改时间挑会挑到半成品。
+    """
+    tried = []
+    cand = path or WEIGHTS
+    if cand:
+        tried.append(cand)
+        if os.path.isfile(cand):
+            return cand
+    if WEIGHTS_FALLBACK and os.path.isfile(WEIGHTS_FALLBACK):
+        print("[权重] %s 不存在，改用归档模型：%s" % (cand, WEIGHTS_FALLBACK))
+        return WEIGHTS_FALLBACK
+    tried.append(WEIGHTS_FALLBACK or "")
+    if WEIGHTS_AUTO_FALLBACK:
+        tried.append(os.path.join(GC_ROOT, "runs", "*", "weights", "best.pt"))
+        newest = _newest_run_weights()
+        if newest:
+            print("[权重] 改用 runs 里最新的：%s（注意：可能是训练中断的半成品）" % newest)
+            return newest
+    raise FileNotFoundError("找不到权重，查过：%s" % " | ".join(t for t in tried if t))
 
 # 抓帧/标注图落盘目录
 SAVE_DIR = os.path.join(GC_ROOT, "_scan", "pc_runs")
@@ -43,7 +92,11 @@ CAMERAS = {
     "near": {
         "enabled": True,
         "kind": "uvc",
-        "index": 0,             # cv2.VideoCapture 的序号，插了两个相机要试 0/1
+        # 优先按名字找（cameras.py 读 DirectShow 设备名），名字找不到才用下面的 index。
+        # 本机实测 DirectShow 顺序：0=ASUS FHD webcam(笔记本) 1=USB Camera(C100) 2=ToDesk Camera(虚拟)
+        # 插拔顺序一变 index 就会变，所以别依赖 index。
+        "name": "USB Camera",
+        "index": 1,             # 兜底序号（名字匹配失败时用）
         "width": 640,
         "height": 480,
         "fps": 30,

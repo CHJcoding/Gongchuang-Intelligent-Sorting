@@ -365,10 +365,14 @@ def selftest():
 # ============================ 路径：相机 + 串口 ============================
 def _open_camera(role, index=None):
     from pc_sort import UvcCamera, DirFrames
+    import cameras
     cfg = PC.CAMERAS[role]
-    if index is not None:
-        cfg["index"] = index
-    cam = UvcCamera(cfg.get("index", 0), cfg.get("width", 640),
+    idx, why = cameras.resolve_index(
+        name=cfg.get("name"),
+        index=index if index is not None else cfg.get("index"))
+    cfg["index"] = idx
+    print("[相机] %s" % why)
+    cam = UvcCamera(idx, cfg.get("width", 640),
                     cfg.get("height", 480), cfg.get("fps", 30))
     cam.open()
     print("[相机] %s" % cam.note())
@@ -515,8 +519,8 @@ def build_parser():
                    choices=["eye_in_hand", "eye_to_hand"])
     p.add_argument("--role", default="near", choices=["near", "top"])
     p.add_argument("--cols", type=int, default=9)
-    p.add_argument("--rows", type=int, default=6)
-    p.add_argument("--square", type=float, default=24.0)
+    p.add_argument("--rows", type=int, default=9)
+    p.add_argument("--square", type=float, default=20.0)
     p.add_argument("--index", type=int, default=10,
                    help="eye_in_hand：作为参照的固定内角点编号（默认 #10）")
     p.add_argument("--corners", type=int, nargs="+", default=[10, 16, 37, 43, 11],
