@@ -86,10 +86,22 @@ SHAPE_ALIASES = {
     "WMT": "pentahedron",
     "YTAI": "frustum",
     "QIU": "sphere",
+    "YZ": "cone",        # 圆锥：旧形状表里的 10 号，combined 口径 100~119
+    # 数据集里的拼音类名（labelImg 里就是这么打的），与缩写等价，两种命名都认
+    "liulengzhu": "hexagonal_prism",
+    "wulengzhu": "pentagonal_prism",
+    "sanlengzhu": "triangular_prism",
+    "yuanzhu": "cylinder",
+    "zhengfangti": "cube",
+    "simianti": "tetrahedron",
+    "changfangti": "cuboid",
+    "yuanzhui": "cone",
+    "qiu": "sphere",
 }
 # 数据集类别缩写，顺序 = class_id = 模型输出顺序（与上面一一映射表第 2 列一致）
+# 11 类 = 新数据集 10 形状 + 圆锥（2026-11-26 数据集重新配比后把圆锥加回来）
 YOLO_CLASS_NAMES = [
-    "LLZ", "WLZ", "SLZ", "YZHU", "ZFT", "SMT", "CFT", "WMT", "YTAI", "QIU",
+    "LLZ", "WLZ", "SLZ", "YZHU", "ZFT", "SMT", "CFT", "WMT", "YTAI", "QIU", "YZ",
 ]
 # 颜色后缀（旧模型用 “形状_颜色” 命名时用来拆出颜色）
 _COLOR_SUFFIXES = ("red", "green", "orange", "yellow", "brown",

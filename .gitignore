@@ -57,3 +57,6 @@ dist/*.tar.gz
 *说明书*.pdf
 best.pt
 best.onnx
+
+# 打包产物
+plan_pc_h7.zip

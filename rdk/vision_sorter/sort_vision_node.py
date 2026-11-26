@@ -38,6 +38,8 @@ import camera_model
 import safety
 from hand_eye import pixel_to_robot
 from yolov8_bpu import Yolov8Bpu
+from scene_builder import build_scene, encode_scene_image
+from task_manager import TaskManager
 
 
 # ============================ 串口工作线程 ============================
@@ -119,6 +121,24 @@ class SortVisionNode(Node):
             self.get_parameter("grab_done_mode").value).lower()
         self.scan_all = bool(self.get_parameter("scan_all").value)
         self.scan_interval = max(0.1, float(self.get_parameter("scan_interval").value))
+        self.declare_parameter("task_mode", False)
+        self.declare_parameter("task_execute", False)
+        self.task_mode = bool(self.get_parameter("task_mode").value)
+        self.task_execute = bool(self.get_parameter("task_execute").value)
+        if self.task_execute and not self.task_mode:
+            raise ValueError("task_execute 需要同时开启 task_mode")
+        if self.task_mode and not getattr(C, "USE_LOCAL_DETECTION", True):
+            raise ValueError("语言任务模式需要 USE_LOCAL_DETECTION=True，确保图像与检测同帧")
+        if self.task_execute and (self.serial_sim or self.grab_done_mode != "byte"
+                                  or not getattr(C, "GRAB_REQUIRE_OK", True)
+                                  or getattr(C, "SEND_WAIT_ACK", False)
+                                  or getattr(C, "SERIAL_SIM_ON_FAIL", False)):
+            raise ValueError("任务实动需要真实串口、动作级完成反馈和严格等待 OK")
+        self.tasks = None
+        self.task_scene = None
+        self.task_frame = None
+        self._task_scene_t = 0.0
+        self._task_candidate = None
         self.last_scan_t = 0.0
         self.require_calib = bool(getattr(C, "SAFETY_REQUIRE_CALIB", True))
 
@@ -127,7 +147,7 @@ class SortVisionNode(Node):
         self.frame_lock = threading.Lock()
 
         # ---- 状态 ----
-        self.armed = self.auto_trigger     # 是否允许触发一次分拣
+        self.armed = self.auto_trigger or self.task_mode     # 是否允许触发一次分拣
         self.busy = False                  # 是否处于一次抓取窗口（期间屏蔽检测）
         self.grab_start = 0.0              # 本次抓取开始时刻
         self.blank_until = 0.0             # 检测屏蔽截止时刻（抓取中 + 收臂期）
@@ -192,6 +212,15 @@ class SortVisionNode(Node):
         if getattr(C, "POS_ENABLE", False):
             self.pub_pos = self.create_publisher(
                 String, getattr(C, "POS_TOPIC", "/gantry/pos"), 10)
+
+        if self.task_mode:
+            self.pub_task = self.create_publisher(String, "/task/state", 10)
+            self.pub_scene = self.create_publisher(String, "/vision/scene", 10)
+            self.tasks = TaskManager(self._publish_task, execute=self.task_execute)
+            self.create_subscription(String, "/task/instruction", self.on_task_instruction, 10)
+            self.create_subscription(Bool, "/task/cancel", self.on_task_cancel, 10)
+            self.create_timer(0.1, self.tasks.poll)
+            self.create_timer(2.0, lambda: self._publish_task(self.tasks.snapshot()))
 
         # ---- 订阅 ----
         img_qos = QoSProfile(
@@ -263,6 +292,61 @@ class SortVisionNode(Node):
                 % (getattr(C, "POS_FRAME_HEAD", 0x07),
                    getattr(C, "POS_FRAME_LEN", 6),
                    getattr(C, "POS_TOPIC", "/gantry/pos")))
+
+    # ---------------- 语言任务（显式启用 task_mode）----------------
+    def _publish_task(self, payload):
+        self.pub_task.publish(String(data=json.dumps(payload, ensure_ascii=False)))
+
+    def _assess_task_target(self, target):
+        if not self._target_in_valid_area(target):
+            return None, "invalid_image_area"
+        xy = self._target_xy_mm(target) if hand_eye.is_calibrated() else None
+        if hand_eye.is_calibrated() and xy is None:
+            return None, "invalid_coordinates"
+        if xy is not None and not self._in_workspace(*xy):
+            return xy, "out_of_workspace"
+        if self._is_rejected_target(target):
+            return xy, "controller_rejected"
+        return xy, None
+
+    def _observe_task_scene(self, targets, stamp, frame):
+        if frame is None:
+            return
+        self.task_scene = build_scene(targets, frame, stamp, self.img_seq,
+                                      self._assess_task_target)
+        self.task_frame = frame
+        self.tasks.observe(self.task_scene)
+        self.tasks.poll()
+        now = time.monotonic()
+        if now - self._task_scene_t >= 0.2:
+            self.pub_scene.publish(String(data=json.dumps(self.task_scene, ensure_ascii=False)))
+            self._task_scene_t = now
+
+    def on_task_instruction(self, msg):
+        if self.busy or time.time() < self.blank_until:
+            self._publish_task(dict(self.tasks.snapshot(),
+                                    request_rejected="当前动作尚未结束，请稍后提交"))
+            return
+        if self.task_scene is None or self.task_frame is None:
+            self._publish_task(dict(self.tasks.snapshot(), request_rejected="尚未收到场景图像"))
+            return
+        try:
+            jpeg = encode_scene_image(self.task_frame, self.task_scene)
+            accepted, reason = self.tasks.start(msg.data, jpeg)
+        except Exception:
+            accepted, reason = False, "场景编码失败，请检查相机"
+        if accepted:
+            self.armed = True
+            self._cand_c = None
+            self._cand_hits = 0
+            self._task_candidate = None
+        else:
+            self._publish_task(dict(self.tasks.snapshot(), request_rejected=reason))
+
+    def on_task_cancel(self, msg):
+        if msg.data:
+            self.tasks.cancel()
+            self.armed = False
 
     # ---------------- 串口 ----------------
     def _init_serial(self):
@@ -701,6 +785,8 @@ class SortVisionNode(Node):
         结束抓取窗口：解除 busy、开始收臂屏蔽、允许抓下一个物料。
         status 仅在 2 字节协议（GRAB_STATUS_ENABLE=True）下由下位机回报。
         """
+        if self.tasks is not None:
+            self.tasks.completed(reason, status)
         if getattr(C, "SORT_ONE_BY_ONE", True):
             # 严格单发：这次抓取结束了，从现在起抓到的「新一帧」才允许再下发。
             self.arm_seq = self.img_seq
@@ -963,6 +1049,10 @@ class SortVisionNode(Node):
         self._process_targets(targets, msg.header.stamp, frame)
 
     def _process_targets(self, targets, stamp, frame):
+        if self.task_mode:
+            self._observe_task_scene(targets, stamp, frame)
+            if not self.task_execute or self.tasks.state != "READY" or self.busy:
+                return
         # 识别自检（台架模式）：放在屏蔽判定【之前】，抓取窗口里也照打,
         # 否则连续放料时会有一半结果被窗口吃掉。
         if self.scan_all and targets:
@@ -1061,6 +1151,22 @@ class SortVisionNode(Node):
                     self._cand_hits = 0
                     return
 
+        if self.task_mode:
+            selected = self.tasks.select()
+            if selected is None:
+                return
+            targets = [t for t in targets if t["shape"] == selected["shape"]
+                       and t["bbox"] == selected["bbox"]]
+            if len(targets) != 1:
+                self.tasks.pause("语言目标被现有抓取检查过滤，请检查场景后重新提交")
+                return
+            targets[0]["_task_color"] = selected["color"]
+            step = self.tasks.step_index
+            if self._task_candidate != step:
+                self._cand_c = None
+                self._cand_hits = 0
+                self._task_candidate = step
+
         # 调试：把当前所有有效目标发出去
         self.pub_debug.publish(String(data=json.dumps(
             {"n": len(targets), "top": targets[0]}, ensure_ascii=False)))
@@ -1122,6 +1228,9 @@ class SortVisionNode(Node):
         return level == "ok"
 
     def on_start(self, msg):
+        if self.task_mode:
+            self.get_logger().info("语言任务模式通过 /task/instruction 接收任务")
+            return
         if msg.data:
             self.armed = True
             self.busy = False
@@ -1131,6 +1240,9 @@ class SortVisionNode(Node):
             self._publish_state("ARMED")
 
     def on_reset(self, msg):
+        if self.task_mode:
+            self.on_task_cancel(msg)
+            return
         if msg.data:
             self.armed = False
             self.busy = False
@@ -1211,6 +1323,12 @@ class SortVisionNode(Node):
                                % (len(parts), " | ".join(parts) if parts else "无"))
 
     def _fire(self, target, stamp, frame):
+        if self.task_mode and (not self.task_execute or self.busy
+                               or self.tasks.state != "READY"
+                               or self.tasks.selected is None
+                               or target.get("_task_color") != self.tasks.selected["color"]
+                               or target["bbox"] != self.tasks.selected["bbox"]):
+            return
         if not self.homed:
             self.get_logger().warn(
                 "等 STM32 归零完成 OK，暂不下发第一颗物料",
@@ -1241,6 +1359,9 @@ class SortVisionNode(Node):
             self._publish_state("COLOR_FAIL")
             return
 
+        if self.task_mode and color != target.get("_task_color"):
+            self.tasks.pause("目标颜色在执行前发生变化，请重新提交")
+            return
         cdiag = color_diag(roi)     # 判色取证：HSV 中位数 + 前二票数
         # ---- 抓取点：不用框中心 ----
         # YOLO 的框天生比物料大一圈（回归 + 阴影 + stride 8 网格），框中心跟着偏；
@@ -1342,7 +1463,7 @@ class SortVisionNode(Node):
         # 记住这次下发的位置：同一处反复下发就是空抓或误检
         self.grab_hist.append((float(x_mm), float(y_mm), now))
         self._begin_grab(now)              # 进入抓取窗口，期间屏蔽检测
-        if not self.auto_trigger:
+        if not self.auto_trigger and not self.task_mode:
             self.armed = False          # 单次触发模式：发一次就不再自动触发
 
         mid = comm.material_id(target["shape"], color)[0]
@@ -1382,6 +1503,9 @@ class SortVisionNode(Node):
             "undistort": camera_model.is_active(),
             "robot_mm": [x_mm, y_mm, z_mm],
         }
+        if self.task_mode:
+            payload["task_id"] = self.tasks.task_id
+            payload["task_step"] = self.tasks.step_index
         self.pub_result.publish(String(data=json.dumps(payload,
                                                       ensure_ascii=False)))
         if camera_model.is_active():
@@ -1397,7 +1521,12 @@ class SortVisionNode(Node):
                    cx, cy, x_mm, y_mm, cdiag))
 
         if self.serial_worker is not None and self.serial_ok:
-            self.serial_worker.submit(target["shape"], color, x_mm, y_mm)
+            submitted = self.serial_worker.submit(target["shape"], color, x_mm, y_mm)
+            if not submitted:
+                self.on_send_failed()
+                return
+            if self.task_mode:
+                self.tasks.mark_sent()
         else:
             self._log_dry_frame(target["shape"], color, x_mm, y_mm,
                                 self.grab_cycle_s)
@@ -1463,6 +1592,11 @@ class SortVisionNode(Node):
 
     def _publish_state(self, s):
         self.pub_state.publish(String(data=s))
+        if self.tasks is not None and s in {
+                "SEND_FAIL", "SERIAL_LOST", "GRAB_ERR", "GRAB_STUCK",
+                "OUT_OF_RANGE", "COLOR_FAIL", "BLOCKED_UNCALIBRATED",
+                "BLOCKED_SERIAL_DOWN"}:
+            self.tasks.report_failure(s)
 
     def on_timer(self):
         self._try_reopen_serial()
@@ -1481,6 +1615,8 @@ class SortVisionNode(Node):
                self.stat_repeat_skip))
 
     def destroy_node(self):
+        if self.tasks is not None:
+            self.tasks.cancel()
         if self.serial_worker:
             self.serial_worker.stop()
         if self.comm:
