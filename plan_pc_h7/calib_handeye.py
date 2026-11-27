@@ -364,9 +364,14 @@ def selftest():
 
 # ============================ 路径：相机 + 串口 ============================
 def _open_camera(role, index=None):
-    from pc_sort import UvcCamera, DirFrames
+    from pc_sort import GeminiCamera, UvcCamera, DirFrames
     import cameras
     cfg = PC.CAMERAS[role]
+    if (cfg.get("kind") or "uvc").lower() == "gemini":
+        cam = GeminiCamera(cfg)
+        cam.open()
+        print("[相机] 使用 Orbbec SDK：%s" % cam.note())
+        return cam
     idx, why = cameras.resolve_index(
         name=cfg.get("name"),
         index=index if index is not None else cfg.get("index"))
@@ -526,7 +531,9 @@ def build_parser():
     p.add_argument("--corners", type=int, nargs="+", default=[10, 16, 37, 43, 11],
                    help="eye_to_hand：夹爪依次顶的角点编号")
     p.add_argument("--min-points", type=int, default=4)
-    p.add_argument("--port", default=PC.SERIAL_PORT, help="H7 串口，如 COM7")
+    # 不自动猜串口：Ubuntu 常见 /dev/ttyACM0，Windows 常见 COM7；
+    # 未指定时按每个采样点手动输入机械坐标，避免在 Ubuntu 误打开 COM7。
+    p.add_argument("--port", default=None, help="H7 串口，如 /dev/ttyACM0 或 COM7")
     p.add_argument("--baud", type=int, default=PC.SERIAL_BAUD)
     p.add_argument("--intrinsic", default=None)
     p.add_argument("--camera-index", type=int, default=None)

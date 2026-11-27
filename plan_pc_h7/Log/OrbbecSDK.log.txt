@@ -1,0 +1,45 @@
+[11/27 01:12:14.961262][info][38468][HostTimestampProvider.cpp:36] Update clock type to: realtime(0)
+[11/27 01:12:15.007595][warning][38468][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Operation not supported or unimplemented on this platform. Try again
+[11/27 01:12:15.067446][warning][38468][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Operation not supported or unimplemented on this platform), skipping, info.serial and infName may be empty
+[11/27 01:12:15.067722][warning][38468][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Entity not found. Try again
+[11/27 01:12:15.129002][warning][38468][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Entity not found), skipping, info.serial and infName may be empty
+[11/27 01:12:15.129870][info][38468][DeviceManager.cpp:25] Current found device(s): (0)
+[11/27 01:12:15.129899][info][38468][DeviceManager.cpp:488] Enable net device enumeration: true
+[11/27 01:12:16.169678][info][38468][DeviceManager.cpp:25] Current device(s) list: (0)
+[11/27 01:12:16.169738][warning][38468][ObException.cpp:32] A unrecoverable_exception has occurred!
+ - where: Pipeline.cpp(22)
+ - msg: No device found
+ - type: CAMERA_DISCONNECTED
+ - status: 112
+[11/27 01:12:34.739471][info][23808][HostTimestampProvider.cpp:36] Update clock type to: realtime(0)
+[11/27 01:12:34.778706][warning][23808][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Operation not supported or unimplemented on this platform. Try again
+[11/27 01:12:34.837862][warning][23808][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Operation not supported or unimplemented on this platform), skipping, info.serial and infName may be empty
+[11/27 01:12:34.838006][warning][23808][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Entity not found. Try again
+[11/27 01:12:34.900408][warning][23808][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Entity not found), skipping, info.serial and infName may be empty
+[11/27 01:12:34.901242][info][23808][DeviceManager.cpp:25] Current found device(s): (0)
+[11/27 01:12:34.901262][info][23808][DeviceManager.cpp:488] Enable net device enumeration: true
+[11/27 01:12:35.913896][info][23808][DeviceManager.cpp:25] Current device(s) list: (0)
+[11/27 01:33:20.564060][info][26224][HostTimestampProvider.cpp:36] Update clock type to: realtime(0)
+[11/27 01:33:20.601398][warning][26224][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Operation not supported or unimplemented on this platform. Try again
+[11/27 01:33:20.652384][warning][26224][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Operation not supported or unimplemented on this platform), skipping, info.serial and infName may be empty
+[11/27 01:33:20.652534][warning][26224][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Entity not found. Try again
+[11/27 01:33:20.714538][warning][26224][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Entity not found), skipping, info.serial and infName may be empty
+[11/27 01:33:20.717581][info][26224][DeviceManager.cpp:25] Current found device(s): (0)
+[11/27 01:33:20.717601][info][26224][DeviceManager.cpp:488] Enable net device enumeration: true
+[11/27 01:33:21.728098][info][26224][DeviceManager.cpp:25] Current device(s) list: (0)
+[11/27 01:42:35.268514][info][28696][HostTimestampProvider.cpp:36] Update clock type to: realtime(0)
+[11/27 01:42:35.301602][warning][28696][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Operation not supported or unimplemented on this platform. Try again
+[11/27 01:42:35.365615][warning][28696][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Operation not supported or unimplemented on this platform), skipping, info.serial and infName may be empty
+[11/27 01:42:35.365757][warning][28696][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Entity not found. Try again
+[11/27 01:42:35.427723][warning][28696][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Entity not found), skipping, info.serial and infName may be empty
+[11/27 01:42:35.428486][info][28696][DeviceManager.cpp:25] Current found device(s): (0)
+[11/27 01:42:35.428503][info][28696][DeviceManager.cpp:488] Enable net device enumeration: true
+[11/27 01:42:36.440557][info][28696][DeviceManager.cpp:25] Current device(s) list: (0)
+[11/27 01:42:37.935923][info][34444][HostTimestampProvider.cpp:36] Update clock type to: realtime(0)
+[11/27 01:42:37.968386][warning][34444][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Operation not supported or unimplemented on this platform. Try again
+[11/27 01:42:38.019460][warning][34444][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Operation not supported or unimplemented on this platform), skipping, info.serial and infName may be empty
+[11/27 01:42:38.019602][warning][34444][UsbEnumeratorLibusb.cpp:403] Failed to open USB device: error=Entity not found. Try again
+[11/27 01:42:38.081147][warning][34444][UsbEnumeratorLibusb.cpp:412] Failed to open USB device (Entity not found), skipping, info.serial and infName may be empty
+[11/27 01:42:38.082255][info][34444][DeviceManager.cpp:25] Current found device(s): (0)
+[11/27 01:42:38.082276][info][34444][DeviceManager.cpp:488] Enable net device enumeration: true
+[11/27 01:42:39.093111][info][34444][DeviceManager.cpp:25] Current device(s) list: (0)

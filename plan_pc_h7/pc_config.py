@@ -14,7 +14,14 @@ GC_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_DIR = os.path.join(GC_ROOT, "rdk", "vision_sorter")
 
 # 内参（两个相机各一份；命名规则 <role>_camera_intrinsic.json 放在 GC 根）
-INTRINSIC_NEAR = os.path.join(GC_ROOT, "camera_intrinsic.json")
+# calib_intrinsic.py writes camera_intrinsic_near.json. Keep the old file as a
+# compatibility fallback for an existing installation until the new calibration
+# is saved and the process is restarted.
+_INTRINSIC_NEAR_NEW = os.path.join(GC_ROOT, "camera_intrinsic_near.json")
+_INTRINSIC_NEAR_OLD = os.path.join(GC_ROOT, "camera_intrinsic.json")
+INTRINSIC_NEAR = (_INTRINSIC_NEAR_NEW if os.path.isfile(_INTRINSIC_NEAR_NEW)
+                  or not os.path.isfile(_INTRINSIC_NEAR_OLD)
+                  else _INTRINSIC_NEAR_OLD)
 INTRINSIC_TOP = os.path.join(GC_ROOT, "camera_intrinsic_top.json")
 
 # 手眼（两个相机各一份；eye-in-hand 与 eye-to-hand 是两个不同矩阵，绝不能共用）
@@ -93,10 +100,12 @@ CAMERAS = {
         "enabled": True,
         "kind": "uvc",
         # 优先按名字找（cameras.py 读 DirectShow 设备名），名字找不到才用下面的 index。
-        # 本机实测 DirectShow 顺序：0=ASUS FHD webcam(笔记本) 1=USB Camera(C100) 2=ToDesk Camera(虚拟)
+        # 本机 2026-11-28 实测顺序：0=HJ USB 2.0 Camera(C100) 1=ASUS FHD webcam(笔记本) 2=ToDesk Camera(虚拟)
         # 插拔顺序一变 index 就会变，所以别依赖 index。
-        "name": "USB Camera",
-        "index": 1,             # 兜底序号（名字匹配失败时用）
+        # 按名字找相机（比 index 稳）：不同驱动下同一台相机可能叫
+        # "USB Camera" 或 "HJ USB 2.0 Camera"，两个名字都列上（逐词匹配都能命中）
+        "name": ["HJ USB 2.0 Camera", "USB Camera"],
+        "index": 0,             # 兜底序号（名字匹配失败时用）
         "width": 640,
         "height": 480,
         "fps": 30,
@@ -106,7 +115,7 @@ CAMERAS = {
         "eye_in_hand": True,
     },
     "top": {
-        "enabled": False,       # 深度相机还没到位，先关掉
+        "enabled": True,        # Gemini Max 已通过 Orbbec SDK 接入；默认仍只跑 near
         "kind": "gemini",
         "serial": "",           # 留空 = 自动找第一个 Gemini
         "width": 640,
@@ -153,6 +162,34 @@ SEND_MIN_INTERVAL_S = 1.0     # 两次下发的最小间隔
 DEDUPE_MM = 25.0              # 与上一次下发位置相差小于它 = 同一个物料，不重复发
 DEDUPE_TTL_S = 120.0          # 去重记录保留时长
 REQUIRE_OK = True             # True: 等 H7 回 0x06/OK 才允许发下一个
+
+# ======================== 抓取策略：先抓谁 ========================
+# 数字小的先抓。用户定的顺序：1 五棱柱 → 2 圆柱/圆锥/长方体
+# 键用业务形状名（config.SHAPE_ALIASES 翻译后的英文名）
+GRASP_PRIORITY = {
+    "pentagonal_prism": 1,    # 五棱柱：最好抓，先清掉
+    "cylinder": 2,            # 圆柱
+    "cone": 2,                # 圆锥
+    "cuboid": 2,              # 长方体
+}
+GRASP_DEFAULT_PRIORITY = 5    # 表里没写的形状用这个
+GRASP_SKIP_SHAPES = []        # 不想抓的形状，例如 ["sphere"]
+GRASP_ONE_PER_FRAME = True    # 一帧只下发一个（按优先级挑最好的那个）
+
+# ==================== 抓取后校验 + 永久放弃 ====================
+# 流程：H7 回 OK → 等机械臂让开 → 重新拍几帧 → 同一位置还能检出同类
+#      = 没抓走 → 把这块永久拉黑（本次运行内不再下发），接着抓下一个。
+# 主要治「薄片被识别成长方体」这种夹不起来的物料。
+GRAB_VERIFY = True
+GRAB_VERIFY_WAIT_S = 1.5      # 收到 OK 后等多久再拍（等夹爪离开视野）
+GRAB_VERIFY_FRAMES = 3        # 连拍几帧判断
+GRAB_VERIFY_INTERVAL_S = 0.4  # 帧间隔
+GRAB_VERIFY_RADIUS_MM = 30.0  # 原位置这么大范围内还检出同类 = 没抓走
+GRAB_VERIFY_MIN_SCORE = 0.35  # 校验用置信度（比下发门槛低，宁可多判"还在"）
+GRAB_VERIFY_HITS_TO_FAIL = 2  # 几帧命中才算失败（防单帧误判）
+GRAB_MAX_ATTEMPTS = 1         # 同一物料最多下发几次，超了也放弃
+GRAB_ABANDON_ON_FAIL = True   # 判定失败后永久放弃
+GRAB_ABANDON_RADIUS_MM = 30.0 # 放弃标记的作用半径（物料被挪动也没关系）
 
 # ============================ HSV 颜色阈值覆盖 ============================
 # PC 相机的曝光/饱和度跟板端不一样，阈值大概率要重标。

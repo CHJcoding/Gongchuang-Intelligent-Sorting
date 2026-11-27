@@ -34,15 +34,35 @@ def _norm(s):
     return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
 
 
+def _tokens(s):
+    return [t for t in re.split(r"[^a-z0-9]+", (s or "").lower()) if t]
+
+
+def _match_one(want_name, dev):
+    """一个候选名 vs 实际设备名：整串互含，或候选名的每个词都出现在设备名里。
+
+    加“逐词匹配”是因为同一台相机在不同驱动/系统里名字会变：
+    'USB Camera' 与 'HJ USB 2.0 Camera' 指的是同一类设备。
+    """
+    want, got = _norm(want_name), _norm(dev)
+    if not want:
+        return False
+    if want in got or got in want:
+        return True
+    toks = _tokens(want_name)
+    return bool(toks) and all(t in got for t in toks)
+
+
 def find_index(name, refresh=False):
-    """按名字找序号；支持子串与大小写不敏感。找不到返回 None。"""
+    """按名字找序号；name 可以是字符串或字符串列表。找不到返回 None。"""
     if not name:
         return None
-    want = _norm(name)
-    for i, dev in enumerate(list_devices(refresh)):
-        got = _norm(dev)
-        if want and (want in got or got in want):
-            return i
+    cands = [name] if isinstance(name, str) else list(name)
+    devs = list_devices(refresh)
+    for want in cands:
+        for i, dev in enumerate(devs):
+            if _match_one(want, dev):
+                return i
     return None
 
 
@@ -52,9 +72,12 @@ def resolve_index(name=None, index=None, verbose=True):
     if name:
         hit = find_index(name)
         if hit is not None:
-            return hit, "按名字 '%s' 找到 index %d（%s）" % (name, hit, devs[hit])
+            return hit, "按名字 %s 找到 index %d（%s）" % (
+                ("'%s'" % name) if isinstance(name, str) else name, hit, devs[hit])
         if verbose:
-            print("[相机] 警告：设备列表里没有 '%s'，当前可用：%s" % (name, devs or "取不到"))
+            print("[相机] 警告：设备列表里没有 %s，当前可用：%s"
+                  % (("'%s'" % name) if isinstance(name, str) else name,
+                     devs or "取不到"))
     if index is not None:
         dev = devs[index] if 0 <= index < len(devs) else "?"
         return index, "按序号 index %d（%s）" % (index, dev)

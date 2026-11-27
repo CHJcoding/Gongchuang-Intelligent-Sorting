@@ -417,15 +417,19 @@ def main(argv=None):
             print("%-28s %s" % (os.path.basename(f), msg))
         return _finish(col, cfg, args, out)
 
-    from pc_sort import UvcCamera
+    from pc_sort import GeminiCamera, UvcCamera
     import cameras
     cfg_role = PC.CAMERAS[args.role]
-    idx, why = cameras.resolve_index(
-        name=cfg_role.get("name"),
-        index=args.camera_index if args.camera_index is not None else cfg_role.get("index"))
-    cfg_role["index"] = idx
-    print("[相机] %s" % why)
-    cam = UvcCamera(idx, args.width, args.height, 30)
+    if (cfg_role.get("kind") or "uvc").lower() == "gemini":
+        cam = GeminiCamera(cfg_role)
+        print("[相机] 使用 Orbbec SDK：Gemini RGB 流（不需要 COM 或 UVC index）")
+    else:
+        idx, why = cameras.resolve_index(
+            name=cfg_role.get("name"),
+            index=args.camera_index if args.camera_index is not None else cfg_role.get("index"))
+        cfg_role["index"] = idx
+        print("[相机] %s" % why)
+        cam = UvcCamera(idx, args.width, args.height, 30)
     try:
         cam.open()
     except Exception as e:
@@ -444,6 +448,10 @@ def main(argv=None):
             ok, frame = cam.read()
             if not ok:
                 continue
+            # SDK/设备可能只接受默认 profile；以实际帧尺寸作为解算尺寸。
+            if (cfg["width"], cfg["height"]) != (frame.shape[1], frame.shape[0]):
+                cfg["width"], cfg["height"] = frame.shape[1], frame.shape[0]
+                print("[分辨率] 使用实际帧尺寸 %dx%d" % (cfg["width"], cfg["height"]))
             corners = grab_loop_get(frame, cfg)
             vis = draw_overlay(frame, corners, msg, len(col.samples), need)
             cv2.imshow(win, vis)

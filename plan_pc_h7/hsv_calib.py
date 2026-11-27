@@ -656,6 +656,8 @@ def selftest():
 # ============================ 入口 ============================
 def build_parser():
     p = argparse.ArgumentParser(description="HSV 颜色阈值标定（PC 端）")
+    p.add_argument("--role", choices=["near", "top"], default="near",
+                   help="使用 near/C100 或 top/Gemini 的 RGB 流")
     p.add_argument("--camera-index", type=int, default=None)
     p.add_argument("--width", type=int, default=640)
     p.add_argument("--height", type=int, default=480)
@@ -691,20 +693,20 @@ def main(argv=None):
         return check_mode(args.check, args)
 
     import cameras
-    _cfg = PC.CAMERAS["near"]
-    _idx, _why = cameras.resolve_index(
-        name=_cfg.get("name"),
-        index=args.camera_index if args.camera_index is not None else _cfg.get("index"))
-    _cfg["index"] = _idx
-    print("[相机] %s" % _why)
-
-    from pc_sort import DirFrames, UvcCamera, collect_images
+    _cfg = PC.CAMERAS[args.role]
+    from pc_sort import DirFrames, GeminiCamera, UvcCamera, collect_images
     if args.replay:
         src = DirFrames(collect_images(args.replay), loop=True, fps=10)
+    elif (_cfg.get("kind") or "uvc").lower() == "gemini":
+        src = GeminiCamera(_cfg)
+        print("[相机] 使用 Orbbec SDK：Gemini RGB 流")
     else:
-        cfg = PC.CAMERAS["near"]
-        src = UvcCamera(PC.CAMERAS["near"].get("index", 0),
-                        args.width, args.height, cfg.get("fps", 30))
+        _idx, _why = cameras.resolve_index(
+            name=_cfg.get("name"),
+            index=args.camera_index if args.camera_index is not None else _cfg.get("index"))
+        _cfg["index"] = _idx
+        print("[相机] %s" % _why)
+        src = UvcCamera(_idx, args.width, args.height, _cfg.get("fps", 30))
     try:
         src.open()
     except Exception as e:

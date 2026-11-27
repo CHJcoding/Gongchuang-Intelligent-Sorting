@@ -18,7 +18,8 @@ import sys
 import cv2
 import numpy as np
 
-GC = r"C:\Users\34559\Desktop\GC"
+HERE = os.path.dirname(os.path.abspath(__file__))
+GC = os.path.dirname(HERE)
 OUT = os.path.join(GC, "_scan")
 
 

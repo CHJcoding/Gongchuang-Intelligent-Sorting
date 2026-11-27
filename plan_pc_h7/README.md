@@ -124,7 +124,33 @@ python plan_pc_h7/list_cameras.py
 
 ## 四、深度相机（Gemini）怎么接
 
-现在 `GeminiCamera` 只留了接口，插上之后三步：
+Ubuntu/VMware 下已经接入 Orbbec SDK v2：`GeminiCamera` 会打开 RGB + Depth，使用
+设备出厂的 Depth-to-Color 标定；RGB 画面**不会**被错误地左右切分。Gemini 是否
+公开原始左右 IR，则由固件决定。先运行：
+
+```bash
+cd /mnt/hgfs/sharing/GC_ubuntu_20261127/plan_pc_h7
+./0b_gemini_probe.sh       # 只读列出 RGB/Depth/IR profile
+./0c_gemini_viewer.sh      # 打开 RGB、Depth、IR-L、IR-R（若设备提供）
+```
+
+VMware 菜单必须选择 `VM > Removable Devices > Gemini... > Connect (Disconnect from
+Windows)`，否则 Ubuntu 的 SDK 会显示“0 台设备”。双目 IR 若被公开，viewer 会分别
+显示 `IR-L` 和 `IR-R`；若只显示 RGB/Depth，这是 Gemini 当前固件的公开能力，不是
+COM 口缺失。深度分拣直接使用 SDK 的深度流即可。
+
+传统的三个标定步骤在 Ubuntu 下分别是：
+
+```bash
+./1_calib_intrinsic.sh top       # Gemini RGB 内参（不要切分 RGB）
+./2_calib_handeye.sh --role top --mode eye_to_hand
+./3_calib_hsv.sh --role top       # Gemini RGB 颜色阈值
+./4_run_sort.sh top               # 先 dry-run
+```
+
+旧 Windows 说明如下；Windows 端仍可使用 UVC 的 near/C100 流：
+
+此前 `GeminiCamera` 只留了接口，插上之后三步：
 
 1. 装 SDK：奥比中光 Orbbec SDK v2 的 Python 绑定（`pyorbbecsdk`），
    或直接用 pyorbbecsdk 的 whl（Windows 有 x64 预编译包）。
@@ -295,6 +321,74 @@ python pc_sort.py --selftest --frames 3
 
 `--selftest` 里判出颜色少是**预期**：验证集是合成渲染图，颜色不在板端阈值内，
 换真机按第五节重标即可。
+
+## 十、抓取顺序 + 抓完校验（防「夹不起来的薄片」）
+
+两件事都在 `pc_config.py` 里改，不用动代码。
+
+### 10.1 先抓谁：`GRASP_PRIORITY`
+
+```python
+GRASP_PRIORITY = {
+    "pentagonal_prism": 1,   # 五棱柱：最好抓，先清掉
+    "cylinder": 2, "cone": 2, "cuboid": 2,   # 圆柱 / 圆锥 / 长方体
+}
+GRASP_DEFAULT_PRIORITY = 5     # 没列出的形状
+GRASP_SKIP_SHAPES = []         # 例如 ["sphere"] 就完全不抓球
+GRASP_ONE_PER_FRAME = True     # 一帧只下发一个（机械臂只有一套）
+```
+
+- 键是**业务形状名**（`config.SHAPE_ALIASES` 翻译后的英文名），不是模型里的
+  拼音/缩写。对应关系：`wulengzhu→pentagonal_prism`、`yuanzhu→cylinder`、
+  `yuanzhui→cone`、`changfangti→cuboid`、`zhengfangti→cube`、
+  `simianti→tetrahedron`、`liulengzhu→hexagonal_prism`、`sanlengzhu→triangular_prism`、`qiu→sphere`。
+- 排序规则：先按优先级数字，再按置信度高的优先。
+
+### 10.2 抓完到底抓没抓住：`GRAB_VERIFY`
+
+H7 回 `OK` 之后**重新拍帧比对**：同一位置还能检出同一类形状 = 没抓走。
+
+```python
+GRAB_VERIFY = True
+GRAB_VERIFY_WAIT_S = 1.5      # 等夹爪让开视野
+GRAB_VERIFY_FRAMES = 3        # 连拍几帧
+GRAB_VERIFY_INTERVAL_S = 0.4
+GRAB_VERIFY_RADIUS_MM = 30.0  # 原位 30mm 内还检出 = 没抓走
+GRAB_VERIFY_MIN_SCORE = 0.35  # 校验用低门槛（宁可多判"还在"）
+GRAB_VERIFY_HITS_TO_FAIL = 2  # 命中 2 帧才算失败（防单帧抖）
+GRAB_ABANDON_ON_FAIL = True   # 失败 → 本次运行内永久放弃这块
+GRAB_ABANDON_RADIUS_MM = 30.0 # 放弃标记作用半径
+GRAB_MAX_ATTEMPTS = 1         # 同一物料最多下发几次
+```
+
+日志长这样：
+
+```
+[校验] 等 1.5s 后核对 cuboid (120,300) 是否已被抓走…
+[校验] cuboid (120,300) 仍在原位 → 永久放弃这个物料（累计放弃 1）
+[跳过] cuboid (121,299) 已放弃（该位置抓不起来）
+[校验] pentagonal_prism (210,180) 画面里已经没有了 → 抓走成功
+```
+
+结束时会打印总计：
+
+```
+抓取结果：抓走 7 个 / 永久放弃 2 个（校验开启=True，放弃半径 30.0mm）
+```
+
+注意三点：
+
+1. **放弃只作用于本次运行**（进程重启就清空）。整盘抓完要重来时直接重启程序。
+2. `--dry-run` 下**不做校验**：机械臂没动，画面里目标当然还在，校验会把每块都拉黑。
+3. 如果夹爪挡住视野导致误判，把 `GRAB_VERIFY_WAIT_S` 调大（等它撤出画面），
+   或把 `GRAB_VERIFY_RADIUS_MM` 调小（只认原位附近）。
+
+### 10.3 顺带：相机按名字找
+
+`pc_config.CAMERAS["near"]["name"]` 现在写成列表
+`["HJ USB 2.0 Camera", "USB Camera"]`，`cameras.py` 逐词匹配
+（`USB`、`Camera` 两个词都出现即命中），所以驱动把名字改成
+`HJ USB 2.0 Camera` 也依然能找到。插拔换了顺序不影响。
 
 ### 顺带修掉的一个真 bug
 

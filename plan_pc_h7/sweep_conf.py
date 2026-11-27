@@ -23,7 +23,8 @@ import sys
 import cv2
 import numpy as np
 
-GC = r"C:\Users\34559\Desktop\GC"
+HERE = os.path.dirname(os.path.abspath(__file__))
+GC = os.path.dirname(HERE)
 DEFAULT_W = os.path.join(GC, "weights", "10cls_1126b", "gc_10cls_1126b.pt")
 THRESHOLDS = [0.10, 0.20, 0.30, 0.40, 0.60, 0.80]
 PROBE_CONF = 0.05          # 先按很低的门槛全部拿出来，再自己分档

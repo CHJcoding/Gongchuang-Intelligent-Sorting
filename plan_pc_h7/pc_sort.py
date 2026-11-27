@@ -21,6 +21,7 @@ color_classifier）全是同一份代码，直接 import 板端模块，不复�
 
 import argparse
 import glob
+import math
 import os
 import sys
 import threading
@@ -275,19 +276,63 @@ class GeminiCamera(FrameSource):
 
     def __init__(self, cfg):
         self.cfg = cfg
+        self.pipeline = None
+        self.align = None
+        self.side = (None, None)
 
     def open(self):
         try:
-            import pyorbbecsdk  # noqa: F401
+            from pyorbbecsdk import (AlignFilter, Config, Context, OBFormat,
+                                     OBFrameAggregateOutputMode, OBSensorType,
+                                     OBStreamType, Pipeline)
         except Exception as e:
             raise RuntimeError(
                 "深度相机没准备好：%s\n"
                 "  需要 1) 装 Orbbec SDK v2 的 Python 绑定（pip install pyorbbecsdk）\n"
                 "       2) 插上 Gemini，确认 `python -c \"import pyorbbecsdk\"` 能过\n"
-                "  详见 pc/README.md「深度相机」一节" % e)
+                "  Ubuntu 用已有 Orbbec SDK；Windows 用 pip install pyorbbecsdk2\n"
+                "  详见 README.md「深度相机」一节" % e)
+        if Context().query_devices().get_count() == 0:
+            raise RuntimeError("Orbbec SDK 没有发现 Gemini。VMware 中请在 VM > Removable Devices 把 USB 相机连接到 Ubuntu。")
+        self.pipeline = Pipeline()
+        config = Config()
+        try:
+            colors = self.pipeline.get_stream_profile_list(OBSensorType.COLOR_SENSOR)
+            color = colors.get_video_stream_profile(0, 0, OBFormat.RGB, 0)
+            depths = self.pipeline.get_stream_profile_list(OBSensorType.DEPTH_SENSOR)
+            config.enable_stream(color)
+            config.enable_stream(depths.get_default_video_stream_profile())
+            config.set_frame_aggregate_output_mode(OBFrameAggregateOutputMode.FULL_FRAME_REQUIRE)
+            self.align = AlignFilter(align_to_stream=OBStreamType.COLOR_STREAM)
+            self.pipeline.start(config)
+        except Exception:
+            self.pipeline = None
+            raise
+        print("[Gemini] 已打开 RGB + Depth，使用 SDK 出厂标定进行 Depth-to-Color 对齐")
 
     def read(self):
-        raise NotImplementedError("GeminiCamera.read 待接入")
+        if self.pipeline is None:
+            return False, None
+        frames = self.pipeline.wait_for_frames(1000)
+        if not frames:
+            return False, None
+        frames = self.align.process(frames) if self.align is not None else frames
+        color = frames.get_color_frame() if frames else None
+        depth = frames.get_depth_frame() if frames else None
+        if not color or not depth:
+            return False, None
+        try:
+            rgb = np.frombuffer(color.get_data(), dtype=np.uint8).reshape(color.get_height(), color.get_width(), 3)
+            bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+            raw = np.frombuffer(depth.get_data(), dtype=np.uint16).reshape(depth.get_height(), depth.get_width())
+            depth_mm = raw.astype(np.float32) * float(depth.get_depth_scale())
+            if depth_mm.shape != bgr.shape[:2]:
+                depth_mm = cv2.resize(depth_mm, (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_NEAREST)
+            self.side = (depth_mm, None)
+            return True, bgr
+        except Exception as e:
+            print("[Gemini] 帧转换失败：%s" % e)
+            return False, None
 
     def read_side(self):
         """返回 (depth_mm, ir) —— 给 color_backend 用。
@@ -297,10 +342,17 @@ class GeminiCamera(FrameSource):
             ir       : 单色 uint8/uint16，与 RGB 大致对齐即可（模块内部会膨胀容错）
         返回 (None, None) = 这一帧没有深度/IR，判色自动退回纯 HSV。
         """
-        return None, None
+        return self.side
+
+    def close(self):
+        if self.pipeline is not None:
+            try:
+                self.pipeline.stop()
+            finally:
+                self.pipeline = None
 
     def note(self):
-        return "Gemini 深度相机（未接入）"
+        return "Gemini RGB + SDK 对齐深度"
 
 
 def make_source(role, cfg, args):
@@ -467,6 +519,9 @@ class Sender(object):
         self.last_hex = ""
         self.last_mid = None
         self.last_msg = ""
+        self.pending = None       # 已下发但还没等到 OK 的那个物料
+        self.pending_ok = None    # poll() 收到 OK 时把 pending 搬到这里，等主循环做校验
+        self.pending_err = None   # 同上，收到 ERR 的
 
     # ---------- 连接 ----------
     def open(self):
@@ -499,11 +554,13 @@ class Sender(object):
             if self.comm.poll_done():
                 self.n_ok += 1
                 self.waiting_since = None
+                self.pending_ok, self.pending = self.pending, None
                 if self.verbose:
                     print("[H7] 收到完成信号 OK（累计 %d）" % self.n_ok)
             if self.comm.poll_err():
                 self.n_err += 1
                 self.waiting_since = None
+                self.pending_err, self.pending = self.pending, None
                 if self.verbose:
                     print("[H7] 收到 ERR（坐标超限/被拒），累计 %d" % self.n_err)
             # 顺便把坐标帧读掉，保持接收缓冲干净（H7 在 8Hz 广播 POS ...）
@@ -526,7 +583,7 @@ class Sender(object):
         return (time.time() - self.last_t) >= PC.SEND_MIN_INTERVAL_S
 
     # ---------- 下发 ----------
-    def send(self, shape, color, x, y, geom):
+    def send(self, shape, color, x, y, geom, role=None):
         mid, sid, cid = comm.material_id(shape, color)
         if mid is None:
             self.n_skip += 1
@@ -561,12 +618,77 @@ class Sender(object):
         self.last_t = time.time()
         self.waiting_since = time.time() if PC.REQUIRE_OK else None
         self.sent.append((mid, x, y, self.last_t))
+        self.pending = {"shape": shape, "color": color, "x": x, "y": y,
+                        "mid": mid, "role": role, "t": self.last_t}
         self.last_msg = "已下发 id=%d %s/%s (%d,%d) %s" % (mid, shape, color,
                                                           int(round(x)), int(round(y)),
                                                           "dry-run" if self.dry else "")
         if self.verbose:
             print("[发送] " + self.last_msg + "  帧=" + self.last_hex)
         return True
+
+
+# ============================== 抓取策略 ==============================
+def grasp_priority(shape):
+    """数字小的先抓；不想抓的形状返回 None（GRASP_SKIP_SHAPES 里写）。"""
+    if shape in (PC.GRASP_SKIP_SHAPES or []):
+        return None
+    return (PC.GRASP_PRIORITY or {}).get(shape, PC.GRASP_DEFAULT_PRIORITY)
+
+
+class GrabTracker(object):
+    """记「这个物料试过几次」「这个物料已经放弃了」。
+
+    永久放弃的判定依据是位置（mm）：物料没被抓走，位置基本不变；
+    即使被碰歪几十毫米，GRAB_ABANDON_RADIUS_MM 也能兜住。
+    """
+
+    def __init__(self):
+        self.attempts = []      # [(shape, x, y, t)]
+        self.abandoned = []     # [(shape, x, y, t, reason)]
+        self.n_abandon = 0
+        self.n_ok = 0
+
+    @staticmethod
+    def _near(a, b, r):
+        return abs(a[0] - b[0]) <= r and abs(a[1] - b[1]) <= r
+
+    def _key(self, shape, x, y):
+        return (shape, float(x), float(y))
+
+    def is_abandoned(self, shape, x, y):
+        r = float(PC.GRAB_ABANDON_RADIUS_MM)
+        for s, ax, ay, _t, _why in self.abandoned:
+            if s == shape and self._near((ax, ay), (x, y), r):
+                return True
+        return False
+
+    def n_tries(self, shape, x, y):
+        r = float(PC.DEDUPE_MM)
+        return sum(1 for s, ax, ay, _t in self.attempts
+                   if s == shape and self._near((ax, ay), (x, y), r))
+
+    def blocked(self, shape, x, y):
+        """返回 (是否拦下, 原因)。"""
+        if self.is_abandoned(shape, x, y):
+            return True, "已放弃（该位置抓不起来）"
+        if self.n_tries(shape, x, y) >= int(PC.GRAB_MAX_ATTEMPTS):
+            return True, "已试 %d 次，放弃" % int(PC.GRAB_MAX_ATTEMPTS)
+        return False, ""
+
+    def note_sent(self, shape, x, y):
+        self.attempts.append((shape, float(x), float(y), time.time()))
+
+    def note_ok(self, shape, x, y):
+        self.n_ok += 1
+        print("[校验] %s (%.0f,%.0f) 画面里已经没有了 → 抓走成功" % (shape, x, y))
+
+    def note_fail(self, obj, reason="抓取后仍在原位"):
+        self.abandoned.append((obj["shape"], float(obj["x"]), float(obj["y"]),
+                               time.time(), reason))
+        self.n_abandon += 1
+        print("[校验] %s (%.0f,%.0f) 仍在原位 → 永久放弃这个物料（累计放弃 %d）"
+              % (obj["shape"], obj["x"], obj["y"], self.n_abandon))
 
 
 # ============================== 画图 ==============================
@@ -834,6 +956,9 @@ def run(args):
     paused = False
     stop = False
     frames_total = 0
+    tracker = GrabTracker()
+    verify = None            # 抓取校验状态机：{"obj","next_t","left","hits"}
+    n_abandon_skip = 0       # 因「已放弃」被拦下的候选数
     t_start = time.time()
     try:
         while not stop:
@@ -863,6 +988,7 @@ def run(args):
 
                 dets = det.detect(frame, conf=(PC.PREVIEW_CONF if args.show_low else None))
                 shown = 0
+                cands = []
                 for d in dets:
                     if paused or d["score"] < C.YOLO_CONF_THRES and not args.show_low:
                         continue
@@ -883,11 +1009,39 @@ def run(args):
                             print("[投票/%s] 单帧=%s 投票=%s → 用 %s"
                                   % (w["role"], color, stable, stable))
                         color = stable
-                    if not paused and color:
+                    shown += 1
+                    if color:
                         shape, _cls_color = shape_of(d["name"])
                         if shape:
-                            sender.send(shape, color, rx, ry, w["geom"])
-                    shown += 1
+                            cands.append({"shape": shape, "color": color,
+                                          "x": rx, "y": ry, "px": px, "py": py,
+                                          "score": d["score"], "role": w["role"],
+                                          "geom": w["geom"]})
+
+                # 按优先级下发（1 五棱柱 → 2 圆柱/圆锥/长方体 → 其它）
+                if not paused and cands:
+                    ranked = []
+                    for c in cands:
+                        pr = grasp_priority(c["shape"])
+                        if pr is None:          # 在 GRASP_SKIP_SHAPES 里
+                            continue
+                        bad, why = tracker.blocked(c["shape"], c["x"], c["y"])
+                        if bad:
+                            n_abandon_skip += 1
+                            if n_abandon_skip % 20 == 1:
+                                print("[跳过] %s (%.0f,%.0f) %s"
+                                      % (c["shape"], c["x"], c["y"], why))
+                            continue
+                        ranked.append((pr, -c["score"], c))
+                    ranked.sort(key=lambda t: (t[0], t[1]))
+                    todo = [c for _p, _s, c in ranked]
+                    if PC.GRASP_ONE_PER_FRAME:
+                        todo = todo[:1]         # 机械臂只有一套，一帧只发一个
+                    for c in todo:
+                        ok_send = sender.send(c["shape"], c["color"], c["x"], c["y"],
+                                              c["geom"], role=c["role"])
+                        if ok_send:
+                            tracker.note_sent(c["shape"], c["x"], c["y"])
 
                 out, _ = annotate(frame, dets, w["role"], w["geom"], det.ms, sender,
                                   show_low=args.show_low,
@@ -902,6 +1056,58 @@ def run(args):
                     cv2.imwrite(p, out)
 
             sender.poll()
+
+            # ---- 抓取校验：H7 说抓完了 → 重拍几帧，同一位置还能检出 = 没抓走 ----
+            if PC.GRAB_VERIFY and sender.pending_ok:
+                obj = sender.pending_ok
+                sender.pending_ok = None
+                if obj and not sender.dry:
+                    verify = {"obj": obj,
+                              "next_t": time.time() + float(PC.GRAB_VERIFY_WAIT_S),
+                              "left": max(1, int(PC.GRAB_VERIFY_FRAMES)),
+                              "hits": 0}
+                    print("[校验] 等 %.1fs 后核对 %s (%.0f,%.0f) 是否已被抓走…"
+                          % (PC.GRAB_VERIFY_WAIT_S, obj["shape"], obj["x"], obj["y"]))
+            if verify is not None and time.time() >= verify["next_t"]:
+                obj = verify["obj"]
+                wv = None
+                for _w in workers:
+                    if _w["role"] == obj.get("role"):
+                        wv = _w
+                        break
+                hit = False
+                if wv is not None:
+                    ok_f, fv = wv["src"].read()
+                    if ok_f and fv is not None:
+                        for d2 in det.detect(fv, conf=float(PC.GRAB_VERIFY_MIN_SCORE)):
+                            sh2, _c2 = shape_of(d2["name"])
+                            if sh2 != obj["shape"]:
+                                continue
+                            cx2 = (d2["bbox"][0] + d2["bbox"][2]) / 2.0
+                            cy2 = (d2["bbox"][1] + d2["bbox"][3]) / 2.0
+                            try:
+                                vx2, vy2, _u2, _v2 = wv["geom"].to_robot(cx2, cy2)
+                                dist2 = math.hypot(vx2 - obj["x"], vy2 - obj["y"])
+                            except Exception:
+                                # 没标定时按约 3mm/px 粗估，只用来兜住"明显还在"的情况
+                                dist2 = math.hypot(cx2 - obj["px"], cy2 - obj["py"]) * 3.0
+                            if dist2 <= float(PC.GRAB_VERIFY_RADIUS_MM):
+                                hit = True
+                                break
+                if hit:
+                    verify["hits"] += 1
+                verify["left"] -= 1
+                if verify["left"] <= 0:
+                    if verify["hits"] >= int(PC.GRAB_VERIFY_HITS_TO_FAIL) and PC.GRAB_ABANDON_ON_FAIL:
+                        tracker.note_fail(obj)
+                    elif verify["hits"] >= int(PC.GRAB_VERIFY_HITS_TO_FAIL):
+                        print("[校验] %s (%.0f,%.0f) 仍在原位，但 GRAB_ABANDON_ON_FAIL=False → 下次还会试"
+                              % (obj["shape"], obj["x"], obj["y"]))
+                    else:
+                        tracker.note_ok(obj["shape"], obj["x"], obj["y"])
+                    verify = None
+                else:
+                    verify["next_t"] = time.time() + float(PC.GRAB_VERIFY_INTERVAL_S)
 
             if not args.no_show:
                 for w in workers:
@@ -948,6 +1154,12 @@ def run(args):
     print("共处理 %d 帧 / %.1f 秒（%.1f fps）| 下发 %d / OK %d / 跳过 %d / ERR %d"
           % (frames_total, dt, frames_total / dt, sender.n_sent, sender.n_ok,
              sender.n_skip, sender.n_err))
+    print("抓取结果：抓走 %d 个 / 永久放弃 %d 个（校验开启=%s，放弃半径 %.0fmm）"
+          % (tracker.n_ok, tracker.n_abandon, PC.GRAB_VERIFY,
+             PC.GRAB_ABANDON_RADIUS_MM))
+    if tracker.abandoned:
+        for s, x, y, _t, why in tracker.abandoned[-10:]:
+            print("  放弃：%s (%.0f,%.0f) %s" % (s, x, y, why))
     return 0
 
 
