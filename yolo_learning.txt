@@ -1,0 +1,8 @@
+在学习YOLO进行板端部署的过程中会出现很多难以解决的问题，我是在正式开始学习yolo三个月后写下此篇，以后还会增加或者为本文改错。
+首先就是环境配置问题，现在电脑一般都是windows操作系统是C语言架构的，而yolo一般是在py和torch环境下进行进行深度学习；所以这里就涉及到构建虚拟环境对于大部分刚接触深度学习的同学，anaconda安装是陌生的；所以经常会有在虚拟保护以外构建的情况，而windows区别于linux不能回到上个快照且无法自由编译造成了系统环境的混乱。所以学习yolo首先要把环境搭好，涉及到torch ultralytics anacondapromot等，编者在此解释：
+Torch是PyTorch的核心模块，主要用于张量运算、自动求导、神经网络构建和模型训练，是深度学习开发的基础工具；
+ultralytics是一个专注于计算机视觉的公司及其 Python 库，主要用于目标检测、图像分割、姿态估计和深度学习模型训练与部署；
+Anaconda 是一个面向数据科学和机器学习的 Python 和 R 发行版，提供包管理、环境管理以及常用科学计算工具，方便用户快速搭建开发环境；
+CUDA是用GPU加速计算的英伟达设备架构，帮助cpu完成任务；
+首先是anaconda的安装，现在anaconda的推行商看起来非常喜欢ai，之前简单的下载界面变成了接入ai的按钮，这里提供下载入口https://www.anaconda.com/download/success?reg=skipped；正常下载之后进行安装，这里要记住你的安装路径最好放在cd盘主目录下（这样好找，其次在advanced installation options即下载推荐选项页面要勾选add MINICODNA,打开管理员命令符此下简称终端，在终端中输入 bash conda --version 这是一条查看conda板本的命令，如果有类似conda 24.7.1说明没有问题，你的虚拟环境就可以开始搭建了
+接下来是CUDA安装，在终端中输入 nvidia-smi ，查看CUDA适配的最高版本，这个是你的电脑能接受的最新版本，所以选择小于该版本的任一CUDA下载都可以，https://developer.nvidia.com/cuda-toolkit-archive，这里选择你对于的系统以及版本，经过漫长的下载（中间跟着推荐走就行），在系统环境变量中检测CUDA的两个路径，或者回到终端中输入 bash nvcc --version 来查看版本，有版本号就没问题；

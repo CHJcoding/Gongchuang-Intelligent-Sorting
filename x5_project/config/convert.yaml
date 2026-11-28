@@ -1,0 +1,17 @@
+model_parameters:
+  onnx_model: '/workspace/onnx/best_sig.onnx'
+  march: 'bayes-e'
+  working_dir: '/workspace/output'
+  output_model_file_prefix: 'yolov8_lk'
+
+input_parameters:
+  input_type_rt: 'nv12'
+  input_type_train: 'rgb'
+  input_layout_train: 'NCHW'
+  norm_type: 'data_scale'
+  scale_value: 0.003921568627451
+
+calibration_parameters:
+  cal_data_dir: '/workspace/calib_data/images_2'
+  cal_data_type: 'float32'
+  preprocess_on: True

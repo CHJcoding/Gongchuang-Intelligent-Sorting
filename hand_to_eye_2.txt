@@ -1,0 +1,23 @@
+python3 tools/send_grab.py --x 127.38 --y 72.98 --shape cube --color red --port /dev/ttyGC --yes（手动发送AA 55 color shape x y）
+
+cd /root/vision_ws && python3 tools/planar_calib.py --image board.jpg --square 24 --dry-run \
+  --anchor-index 3  --anchor-xy 88  33 \
+  --anchor-index 5  --anchor-xy 70  33  \
+  --anchor-index 52 --anchor-xy 57 130
+
+cd /root/vision_ws && python3 tools/planar_calib.py --image board.jpg --square 24 \
+  --anchor-index 3  --anchor-xy 87  37 \
+  --anchor-index 5  --anchor-xy 50  37  \
+  --anchor-index 52 --anchor-xy 10 127
+
+
+cd /root/vision_ws && python3 tools/planar_calib.py --image board.jpg --square 24 --dry-run \
+  --anchor-index 16  --anchor-xy 35 48 \
+  --anchor-index 12 --anchor-xy 145 48 \
+  --anchor-index 39  --anchor-xy 145 135 \
+  --anchor-index 43 --anchor-xy 35 145
+
+cd /root/vision_ws && python3 tools/planar_calib.py --image board.jpg --square 24 --dry-run \
+  --anchor-index 10  --anchor-xy 15.1 162 \
+  --anchor-index 25  --anchor-xy 187 127 \
+  --anchor-index 39  --anchor-xy 71.7 75

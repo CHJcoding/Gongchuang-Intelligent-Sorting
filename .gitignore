@@ -60,3 +60,6 @@ best.onnx
 
 # 打包产物
 plan_pc_h7.zip
+
+# CAD 模型（32MB，单列存放，别进 git）
+*.stp

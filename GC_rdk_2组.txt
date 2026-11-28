@@ -1,0 +1,3 @@
+ls -l /dev/cam0  #自检相机
+bash /root/vision_ws/stop_all.sh
+bash /root/vision_ws_qr/restart_vision.sh
