@@ -1,0 +1,75 @@
+{
+  "created": "2026-11-28 22:12:15",
+  "parts": [
+    {
+      "label": "runs",
+      "file": "gc_runs_1129.part1of2.zip",
+      "files": 300,
+      "bytes": 1430414651,
+      "sha256": "33b7f14103cb318951577c707a36fda0c3109632bfeb27d3d10d725073e995b3"
+    },
+    {
+      "label": "runs",
+      "file": "gc_runs_1129.part2of2.zip",
+      "files": 56,
+      "bytes": 507529639,
+      "sha256": "dcd5a9bab5595149d6ff742eeb5b3320188cbe47b16662d0a36ac7d581452457"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part1of8.zip",
+      "files": 26,
+      "bytes": 32819248,
+      "sha256": "61ab44ec6095496bf62e8325563535a132c2829688b019596762db5f94913ae6"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part2of8.zip",
+      "files": 1,
+      "bytes": 1533521683,
+      "sha256": "4ad0f0896f0de2ef2671e9a0ce829b585f04cfa2ff6ececc60c551f2a3e9bdd5"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part3of8.zip",
+      "files": 1,
+      "bytes": 1835730535,
+      "sha256": "e5f1fe6329c37173af3c02bd965e13119142f3854703a9ca4d92fb667337c3d0"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part4of8.zip",
+      "files": 7662,
+      "bytes": 1450962247,
+      "sha256": "27d8182782fc4670f10fef2e5d2b9abce29bb4fa110d8976bee1377817bc03ac"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part5of8.zip",
+      "files": 25460,
+      "bytes": 1454937270,
+      "sha256": "d44c305df4683882bb392a4998aad7b6822567b75751e56a477cddae14e190b9"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part6of8.zip",
+      "files": 5051,
+      "bytes": 1450861623,
+      "sha256": "c480f33556e03e98aa3c21de37abedade893f8884bf1d97e83d76b33beba623a"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part7of8.zip",
+      "files": 4729,
+      "bytes": 1450821145,
+      "sha256": "7fcd589c97fe5156d7617018ce9f2f1e9c9c5f8903c74fe5d77cee788fb7172e"
+    },
+    {
+      "label": "dataset",
+      "file": "gc_dataset_1126.part8of8.zip",
+      "files": 5881,
+      "bytes": 1406636227,
+      "sha256": "3af09f91efab30592f2ab85b32d1faca135bb38fc2595e4a40a80abf84fddaf1"
+    }
+  ]
+}
